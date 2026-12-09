@@ -1,0 +1,6 @@
+{
+  "name": "EduStream ERP",
+  "description": "Multi-school ERP platform powered by PostgreSQL with Super Admin, School Admin, Teacher, and Staff portals.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

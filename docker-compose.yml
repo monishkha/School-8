@@ -1,0 +1,65 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: edustream-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${PGDATABASE:-edustream_erp}
+      POSTGRES_USER: ${PGUSER:-edustream}
+      POSTGRES_PASSWORD: ${PGPASSWORD:-edustream_pass}
+    ports:
+      - "${PGPORT:-5433}:5432"
+    volumes:
+      - edustream_pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${PGUSER:-edustream} -d ${PGDATABASE:-edustream_erp}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: edustream-redis
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    volumes:
+      - edustream_redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: edustream-backend
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      NODE_ENV: production
+      PORT: ${PORT:-3000}
+      PGHOST: postgres
+      PGPORT: 5432
+      PGDATABASE: ${PGDATABASE:-edustream_erp}
+      PGUSER: ${PGUSER:-edustream}
+      PGPASSWORD: ${PGPASSWORD:-edustream_pass}
+      DATABASE_URL: postgres://${PGUSER:-edustream}:${PGPASSWORD:-edustream_pass}@postgres:5432/${PGDATABASE:-edustream_erp}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_URL: redis://redis:6379
+    ports:
+      - "${PORT:-3000}:${PORT:-3000}"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+volumes:
+  edustream_pg_data:
+  edustream_redis_data:
