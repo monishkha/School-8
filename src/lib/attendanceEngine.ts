@@ -20,7 +20,13 @@ export type EmployeeAttendanceStatus =
   | 'late'
   | 'leave';
 
-export type DayAttendanceWorkflowState = 'DRAFT' | 'SUBMITTED' | 'FINALIZED';
+export type DayAttendanceWorkflowState =
+  | 'DRAFT'
+  | 'SUBMITTED'
+  | 'RETURNED_FOR_CORRECTION'
+  | 'APPROVED'
+  | 'LOCKED'
+  | 'UNLOCKED_FOR_CORRECTION';
 
 export interface AttendanceShiftDefinition {
   id: string;
@@ -189,17 +195,62 @@ export interface MonthlyAttendanceFinalizationRecord {
   sourceDoc?: SchoolEntityDoc<any>;
 }
 
+export interface DayWorkflowDepartmentSummary {
+  departmentId?: string;
+  departmentName: string;
+  total: number;
+  present: number;
+  absent: number;
+  halfDay: number;
+  leave: number;
+  late: number;
+  notMarked: number;
+}
+
+export interface DayWorkflowSummarySnapshot {
+  total: number;
+  present: number;
+  absent: number;
+  halfDay: number;
+  leave: number;
+  late: number;
+  notMarked: number;
+  holidayOrOff?: number;
+}
+
 export interface DayAttendanceWorkflowRecord {
   id?: string;
   date: string;
   workflowState: DayAttendanceWorkflowState;
+  version?: number;
+  submissionType?: 'HR_SUBMISSION' | 'SUPER_ADMIN_DIRECT';
+  createdBy?: string;
+  createdByEmail?: string;
+  createdAt?: string;
   submittedAt?: string;
   submittedBy?: string;
+  submittedByEmail?: string;
+  approvedAt?: string;
+  approvedBy?: string;
+  approvedByEmail?: string;
+  lockedAt?: string;
+  lockedBy?: string;
+  lockedByEmail?: string;
   finalizedAt?: string;
   finalizedBy?: string;
+  returnedAt?: string;
+  returnedBy?: string;
+  returnedByEmail?: string;
+  correctionReason?: string;
+  unlockedAt?: string;
+  unlockedBy?: string;
+  unlockedByEmail?: string;
+  unlockReason?: string;
   reopenedAt?: string;
   reopenedBy?: string;
   reopenReason?: string;
+  summarySnapshot?: DayWorkflowSummarySnapshot;
+  departmentSummaries?: DayWorkflowDepartmentSummary[];
   sourceDoc?: SchoolEntityDoc<any>;
 }
 
@@ -210,6 +261,7 @@ export const ATTENDANCE_VACATION_RECORD_TYPE = 'attendance_vacation';
 export const ATTENDANCE_SPECIAL_DAY_RECORD_TYPE = 'attendance_special_working_day';
 export const ATTENDANCE_FINALIZATION_RECORD_TYPE = 'attendance_month_finalization';
 export const ATTENDANCE_DAY_WORKFLOW_RECORD_TYPE = 'attendance_day_workflow';
+export const ATTENDANCE_SNAPSHOT_RECORD_TYPE = 'attendance_snapshot';
 
 export const WEEKDAY_OPTIONS = [
   { value: 0, short: 'Sun', label: 'Sunday' },
@@ -276,8 +328,35 @@ export function isAttendanceMetaRecord(rec: SchoolEntityDoc<any> | null | undefi
   return (
     rec.recordType === ATTENDANCE_FINALIZATION_RECORD_TYPE ||
     rec.recordType === ATTENDANCE_DAY_WORKFLOW_RECORD_TYPE ||
+    rec.recordType === ATTENDANCE_SNAPSHOT_RECORD_TYPE ||
     rec.recordType === 'attendance_audit_log'
   );
+}
+
+export function normalizeWorkflowState(raw: unknown): DayAttendanceWorkflowState {
+  const s = String(raw || '').trim().toUpperCase().replace(/[\s-]+/g, '_');
+  if (s === 'LOCKED' || s === 'FINALIZED' || s === 'FINAL_LOCKED') return 'LOCKED';
+  if (s === 'APPROVED') return 'APPROVED';
+  if (s === 'RETURNED_FOR_CORRECTION' || s === 'RETURNED' || s === 'REJECTED') {
+    return 'RETURNED_FOR_CORRECTION';
+  }
+  if (s === 'UNLOCKED_FOR_CORRECTION' || s === 'UNLOCKED' || s === 'REOPENED') {
+    return 'UNLOCKED_FOR_CORRECTION';
+  }
+  if (s === 'SUBMITTED' || s === 'PENDING_APPROVAL') return 'SUBMITTED';
+  return 'DRAFT';
+}
+
+export function isWorkflowLocked(state: DayAttendanceWorkflowState): boolean {
+  return state === 'LOCKED';
+}
+
+export function isWorkflowEditableByHr(state: DayAttendanceWorkflowState): boolean {
+  return state === 'DRAFT' || state === 'RETURNED_FOR_CORRECTION' || state === 'UNLOCKED_FOR_CORRECTION';
+}
+
+export function isWorkflowEditableBySuperAdmin(state: DayAttendanceWorkflowState): boolean {
+  return state !== 'LOCKED';
 }
 
 export function isCalendarConfigRecord(rec: SchoolEntityDoc<any> | null | undefined): boolean {
@@ -842,20 +921,40 @@ export function extractDayWorkflows(
     const p = doc.payload || {};
     const date = String(p.date || '').trim();
     if (!date) continue;
-    const st = String(p.workflowState || doc.status || 'DRAFT').toUpperCase();
-    const workflowState: DayAttendanceWorkflowState =
-      st === 'FINALIZED' ? 'FINALIZED' : st === 'SUBMITTED' ? 'SUBMITTED' : 'DRAFT';
+    const workflowState = normalizeWorkflowState(p.workflowState || doc.status);
     out.set(date, {
       id: doc.id,
       date,
       workflowState,
+      version: Number(p.version || 1),
+      submissionType: p.submissionType,
+      createdBy: p.createdBy,
+      createdByEmail: p.createdByEmail,
+      createdAt: p.createdAt,
       submittedAt: p.submittedAt,
       submittedBy: p.submittedBy,
-      finalizedAt: p.finalizedAt,
-      finalizedBy: p.finalizedBy,
-      reopenedAt: p.reopenedAt,
-      reopenedBy: p.reopenedBy,
-      reopenReason: p.reopenReason,
+      submittedByEmail: p.submittedByEmail,
+      approvedAt: p.approvedAt,
+      approvedBy: p.approvedBy,
+      approvedByEmail: p.approvedByEmail,
+      lockedAt: p.lockedAt || p.finalizedAt,
+      lockedBy: p.lockedBy || p.finalizedBy,
+      lockedByEmail: p.lockedByEmail,
+      finalizedAt: p.finalizedAt || p.lockedAt,
+      finalizedBy: p.finalizedBy || p.lockedBy,
+      returnedAt: p.returnedAt,
+      returnedBy: p.returnedBy,
+      returnedByEmail: p.returnedByEmail,
+      correctionReason: p.correctionReason || p.returnReason,
+      unlockedAt: p.unlockedAt || p.reopenedAt,
+      unlockedBy: p.unlockedBy || p.reopenedBy,
+      unlockedByEmail: p.unlockedByEmail,
+      unlockReason: p.unlockReason || p.reopenReason,
+      reopenedAt: p.reopenedAt || p.unlockedAt,
+      reopenedBy: p.reopenedBy || p.unlockedBy,
+      reopenReason: p.reopenReason || p.unlockReason,
+      summarySnapshot: p.summarySnapshot,
+      departmentSummaries: Array.isArray(p.departmentSummaries) ? p.departmentSummaries : undefined,
       sourceDoc: doc,
     });
   }

@@ -20,17 +20,20 @@ import {
   authorizeSchoolExport,
   createSchoolRecord,
   listSchoolSubcollection,
+  transitionAttendanceWorkflow,
   updateSchoolRecord,
 } from '../../lib/erpDb';
 import {
-  ATTENDANCE_FINALIZATION_RECORD_TYPE,
   AttendanceDayDetail,
   calculateAttendanceMetrics,
   computeMonthlyEmployeeSummaries,
   EMPLOYEE_ATTENDANCE_STATUS_OPTIONS,
   EmployeeAttendanceStatus,
+  extractDayWorkflows,
   extractMonthlyFinalizations,
+  isWorkflowEditableByHr,
   MonthlyEmployeeSummaryRow,
+  normalizeWorkflowState,
   validateAttendanceTimeRequirements,
 } from '../../lib/attendanceEngine';
 import { downloadXlsx, generateMonthlyAttendanceSummaryPdf } from '../../lib/exports';
@@ -102,6 +105,12 @@ export function MonthlyAttendanceSummaryPage({
 }) {
   const { enabledModules, isAnyModuleEnabled, isSubcollectionEnabled } = useSchoolModules();
   const canOpenPayroll = isAnyModuleEnabled(['payroll', 'salary']);
+  const isSuperAdminRole =
+    session.isPlatformOwner ||
+    session.portal === 'school' ||
+    session.roleKey === 'school_admin' ||
+    session.roleKey === 'super_admin' ||
+    session.permissions.includes('*');
   const now = new Date();
   const [selectedYear, setSelectedYear] = useState(now.getFullYear());
   const [selectedMonth, setSelectedMonth] = useState(now.getMonth() + 1);
@@ -138,6 +147,7 @@ export function MonthlyAttendanceSummaryPage({
 
   const [finalizeConfirmOpen, setFinalizeConfirmOpen] = useState(false);
   const [reopenConfirmOpen, setReopenConfirmOpen] = useState(false);
+  const [reopenReason, setReopenReason] = useState('');
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
 
@@ -191,6 +201,10 @@ export function MonthlyAttendanceSummaryPage({
 
   const finalizationMap = useMemo(
     () => extractMonthlyFinalizations(staffAttendance),
+    [staffAttendance],
+  );
+  const dayWorkflowMap = useMemo(
+    () => extractDayWorkflows(staffAttendance),
     [staffAttendance],
   );
   const finalization = finalizationMap.get(monthLabel);
@@ -292,7 +306,16 @@ export function MonthlyAttendanceSummaryPage({
     e.preventDefault();
     if (!detailTarget) return;
     if (isFinalized) {
-      notify(`Month ${monthLabel} is finalized. Reopen it before editing attendance.`, 'error');
+      notify(`Month ${monthLabel} is finalized. Super Admin must reopen it before editing attendance.`, 'error');
+      return;
+    }
+    const dayWfState = normalizeWorkflowState(dayWorkflowMap.get(detailTarget.detail.date)?.workflowState);
+    if (dayWfState === 'LOCKED') {
+      notify(`Attendance for ${detailTarget.detail.date} is Final Locked. Super Admin unlock is required.`, 'error');
+      return;
+    }
+    if (!isSuperAdminRole && !isWorkflowEditableByHr(dayWfState)) {
+      notify(`Attendance for ${detailTarget.detail.date} is ${dayWfState} and cannot be edited by HR Staff.`, 'error');
       return;
     }
 
@@ -526,61 +549,17 @@ export function MonthlyAttendanceSummaryPage({
   }
 
   async function finalizeMonthlyAttendance() {
+    if (!isSuperAdminRole) {
+      notify('Only Super Admin can finalize monthly attendance.', 'error');
+      return;
+    }
     setBusy(true);
     try {
-      const snapshotPayload = {
+      await transitionAttendanceWorkflow(authUser, session.schoolId, {
+        scope: 'MONTH',
         monthLabel,
-        finalized: true,
-        finalizedAt: new Date().toISOString(),
-        finalizedByName: session.name,
-        finalizedByEmail: session.memberEmail,
-        workingDaysCount: summaryData.calendar.workingDaysCount,
-        holidayDaysCount: summaryData.calendar.holidayDaysCount,
-        weeklyOffDaysCount: summaryData.calendar.weeklyOffDaysCount,
-        totalEmployees: summaryData.rows.length,
-        employeeSummaries: summaryData.rows.map((r) => ({
-          staffId: r.staffId,
-          staffName: r.staffName,
-          employeeCode: r.employeeCode,
-          departmentName: r.departmentName,
-          presentDays: r.presentDays,
-          absentDays: r.absentDays,
-          paidLeaveDays: r.paidLeaveDays,
-          unpaidLeaveDays: r.unpaidLeaveDays,
-          halfDays: r.halfDays,
-          holidayDays: r.holidayDays,
-          weeklyOffDays: r.weeklyOffDays,
-          overtimeHours: r.overtimeHours,
-          totalLateMinutes: r.totalLateMinutes,
-          payableDays: r.payableDays,
-        })),
-      };
-
-      const customId = `att_final_${monthLabel.replace('-', '_')}`;
-      if (finalization?.sourceDoc) {
-        await updateSchoolRecord({
-          schoolId: session.schoolId,
-          subcollection: 'staff_attendance',
-          docId: finalization.sourceDoc.id,
-          fullPayload: snapshotPayload,
-          status: 'FINALIZED',
-          authUser,
-          auditAction: 'MONTHLY_ATTENDANCE_FINALIZED',
-          actorName: session.name,
-        });
-      } else {
-        await createSchoolRecord({
-          schoolId: session.schoolId,
-          subcollection: 'staff_attendance',
-          recordType: ATTENDANCE_FINALIZATION_RECORD_TYPE,
-          customId,
-          status: 'FINALIZED',
-          payload: snapshotPayload,
-          authUser,
-          auditAction: 'MONTHLY_ATTENDANCE_FINALIZED',
-          actorName: session.name,
-        });
-      }
+        action: 'FINALIZE',
+      });
       setFinalizeConfirmOpen(false);
       await loadAll();
       notify(`Monthly attendance finalized for ${monthLabel} and synced with Payroll.`);
@@ -591,25 +570,26 @@ export function MonthlyAttendanceSummaryPage({
     }
   }
 
-  async function reopenMonthlyAttendance() {
-    if (!finalization?.sourceDoc) return;
+  async function reopenMonthlyAttendance(e?: React.FormEvent) {
+    if (e) e.preventDefault();
+    if (!isSuperAdminRole) {
+      notify('Only Super Admin can reopen finalized monthly attendance.', 'error');
+      return;
+    }
+    if (reopenReason.trim().length < 3) {
+      notify('Enter a mandatory reason (at least 3 characters) to reopen the month.', 'error');
+      return;
+    }
     setBusy(true);
     try {
-      await updateSchoolRecord({
-        schoolId: session.schoolId,
-        subcollection: 'staff_attendance',
-        docId: finalization.sourceDoc.id,
-        payloadPatch: {
-          finalized: false,
-          unlockedAt: new Date().toISOString(),
-          unlockedByName: session.name,
-        },
-        status: 'OPEN',
-        authUser,
-        auditAction: 'MONTHLY_ATTENDANCE_REOPENED',
-        actorName: session.name,
+      await transitionAttendanceWorkflow(authUser, session.schoolId, {
+        scope: 'MONTH',
+        monthLabel,
+        action: 'REOPEN',
+        reason: reopenReason.trim(),
       });
       setReopenConfirmOpen(false);
+      setReopenReason('');
       await loadAll();
       notify(`Monthly attendance reopened for ${monthLabel}.`);
     } catch (err: any) {
@@ -701,25 +681,34 @@ export function MonthlyAttendanceSummaryPage({
               <Printer className="w-3.5 h-3.5" /> Print
             </button>
 
-            {isFinalized ? (
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => setReopenConfirmOpen(true)}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-amber-400/50 bg-amber-500/15 hover:bg-amber-500/25 px-3 py-2 text-xs font-semibold text-amber-200"
-              >
-                <Unlock className="w-3.5 h-3.5" /> Reopen Month
-              </button>
-            ) : (
-              <button
-                type="button"
-                disabled={busy || summaryData.rows.length === 0}
-                onClick={() => setFinalizeConfirmOpen(true)}
-                className="erp-btn-primary text-xs"
-              >
-                <Lock className="w-3.5 h-3.5" /> Finalize Monthly Attendance
-              </button>
-            )}
+            {isSuperAdminRole ? (
+              isFinalized ? (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => {
+                    setReopenReason('');
+                    setReopenConfirmOpen(true);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-amber-400/50 bg-amber-500/15 hover:bg-amber-500/25 px-3 py-2 text-xs font-semibold text-amber-200"
+                >
+                  <Unlock className="w-3.5 h-3.5" /> Reopen Month
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={busy || summaryData.rows.length === 0}
+                  onClick={() => setFinalizeConfirmOpen(true)}
+                  className="erp-btn-primary text-xs"
+                >
+                  <Lock className="w-3.5 h-3.5" /> Finalize Monthly Attendance
+                </button>
+              )
+            ) : isFinalized ? (
+              <span className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-400/40 bg-emerald-500/15 px-3 py-2 text-xs font-semibold text-emerald-200">
+                <Lock className="w-3.5 h-3.5" /> Locked by Super Admin
+              </span>
+            ) : null}
           </div>
         </div>
 
@@ -1132,19 +1121,40 @@ export function MonthlyAttendanceSummaryPage({
 
             {!editMode ? (
               <div className="flex items-center justify-between gap-2">
-                {isFinalized ? (
-                  <span className="text-[11px] text-amber-300 flex items-center gap-1.5">
-                    <Lock className="w-3.5 h-3.5" /> Reopen month to edit attendance.
-                  </span>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => setEditMode(true)}
-                    className="erp-btn-primary text-xs"
-                  >
-                    <Edit3 className="w-3.5 h-3.5" /> Edit Attendance
-                  </button>
-                )}
+                {(() => {
+                  const dayState = normalizeWorkflowState(dayWorkflowMap.get(detailTarget.detail.date)?.workflowState);
+                  const blockedForHr = !isSuperAdminRole && !isWorkflowEditableByHr(dayState);
+                  if (isFinalized) {
+                    return (
+                      <span className="text-[11px] text-amber-300 flex items-center gap-1.5">
+                        <Lock className="w-3.5 h-3.5" /> Month finalized — Super Admin must reopen to edit.
+                      </span>
+                    );
+                  }
+                  if (dayState === 'LOCKED') {
+                    return (
+                      <span className="text-[11px] text-emerald-300 flex items-center gap-1.5">
+                        <Lock className="w-3.5 h-3.5" /> Day is Final Locked. Unlock from Daily Attendance first.
+                      </span>
+                    );
+                  }
+                  if (blockedForHr) {
+                    return (
+                      <span className="text-[11px] text-amber-300 flex items-center gap-1.5">
+                        <Lock className="w-3.5 h-3.5" /> Status is {dayState} — locked for HR Staff until returned.
+                      </span>
+                    );
+                  }
+                  return (
+                    <button
+                      type="button"
+                      onClick={() => setEditMode(true)}
+                      className="erp-btn-primary text-xs"
+                    >
+                      <Edit3 className="w-3.5 h-3.5" /> Edit Attendance
+                    </button>
+                  );
+                })()}
                 <button
                   type="button"
                   onClick={() => setDetailTarget(null)}
@@ -1259,15 +1269,43 @@ export function MonthlyAttendanceSummaryPage({
         onCancel={() => setFinalizeConfirmOpen(false)}
       />
 
-      <ConfirmDialog
+      <Modal
         open={reopenConfirmOpen}
+        onClose={() => setReopenConfirmOpen(false)}
         title={`Reopen Attendance for ${monthLabel}?`}
-        message={`Reopening ${monthLabel} allows HR staff to make corrections in Employee Attendance and Monthly Summary before finalizing again.`}
-        confirmLabel="Reopen Month"
-        busy={busy}
-        onConfirm={reopenMonthlyAttendance}
-        onCancel={() => setReopenConfirmOpen(false)}
-      />
+        maxWidth="max-w-md"
+      >
+        <form onSubmit={reopenMonthlyAttendance} className="space-y-3 text-xs">
+          <p className="text-slate-300 leading-relaxed">
+            Reopening <b className="text-white">{monthLabel}</b> allows attendance corrections before finalizing again. Enter a mandatory audit reason below.
+          </p>
+          <div>
+            <label className="text-slate-300 block mb-1">Reopen Reason *</label>
+            <textarea
+              rows={3}
+              required
+              minLength={3}
+              value={reopenReason}
+              onChange={(e) => setReopenReason(e.target.value)}
+              placeholder="Explain why finalized attendance is being reopened…"
+              className="erp-input text-xs"
+            />
+          </div>
+          <div className="flex justify-end gap-2 pt-2">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => setReopenConfirmOpen(false)}
+              className="erp-btn-secondary text-xs"
+            >
+              Cancel
+            </button>
+            <button type="submit" disabled={busy || reopenReason.trim().length < 3} className="erp-btn-primary text-xs">
+              <Unlock className="w-3.5 h-3.5" /> {busy ? 'Reopening…' : 'Reopen Month'}
+            </button>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 }

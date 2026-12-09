@@ -33,6 +33,7 @@ import {
   deleteSchoolRecord,
   listSchoolSubcollection,
   makeId,
+  recalculateUnlockedPayroll,
   submitEmployeeSalaryRevision,
   tsToIso,
   updateSchoolRecord,
@@ -73,6 +74,7 @@ import {
 } from '../../lib/payrollCalculator';
 import {
   computeMonthlyEmployeeSummaries,
+  extractDayWorkflows,
   extractMonthlyFinalizations,
   isAttendanceMetaRecord,
   resolveMonthCalendarDays,
@@ -1673,6 +1675,7 @@ export function PayrollView({
   const [payModal, setPayModal] = useState<SchoolEntityDoc<any> | null>(null);
   const [utr, setUtr] = useState('');
   const [deleteRunTarget, setDeleteRunTarget] = useState<SchoolEntityDoc<any> | null>(null);
+  const [unapprovedRunConfirmOpen, setUnapprovedRunConfirmOpen] = useState(false);
   const [busy, setBusy] = useState(false);
 
   const { isSubcollectionEnabled, enabledModules } = useSchoolModules();
@@ -1721,6 +1724,39 @@ export function PayrollView({
   const monthFinalization = useMemo(
     () => extractMonthlyFinalizations(rawStaffAttendanceDocs).get(monthLabel) || null,
     [rawStaffAttendanceDocs, monthLabel],
+  );
+
+  const monthAttendanceStats = useMemo(() => {
+    const dayWfs = extractDayWorkflows(rawStaffAttendanceDocs);
+    const monthWfs = Array.from(dayWfs.values()).filter((w) => w.date.startsWith(monthLabel));
+    const locked = monthWfs.filter((w) => w.workflowState === 'LOCKED').length;
+    const submitted = monthWfs.filter((w) => w.workflowState === 'SUBMITTED').length;
+    const returned = monthWfs.filter((w) => w.workflowState === 'RETURNED_FOR_CORRECTION').length;
+    const unlocked = monthWfs.filter((w) => w.workflowState === 'UNLOCKED_FOR_CORRECTION').length;
+    const draft = monthWfs.filter((w) => w.workflowState === 'DRAFT' || w.workflowState === 'APPROVED').length;
+    const unapprovedCount = submitted + returned + unlocked + draft;
+    return {
+      totalWorkflowDays: monthWfs.length,
+      locked,
+      submitted,
+      returned,
+      unlocked,
+      draft,
+      unapprovedCount,
+    };
+  }, [rawStaffAttendanceDocs, monthLabel]);
+
+  const unlockedRecomputeRuns = useMemo(
+    () => runs.filter((r) => r.payload?.monthLabel === monthLabel && Boolean(r.payload?.attendanceUnlockedRecomputeRequired)),
+    [runs, monthLabel],
+  );
+  const unlockedRecomputeItems = useMemo(
+    () => items.filter((i) => i.payload?.monthLabel === monthLabel && Boolean(i.payload?.attendanceUnlockedRecomputeRequired)),
+    [items, monthLabel],
+  );
+  const paidVarianceItems = useMemo(
+    () => items.filter((i) => i.payload?.monthLabel === monthLabel && Boolean(i.payload?.postPaidVarianceReviewRequired)),
+    [items, monthLabel],
   );
 
   const monthlySummaryByStaff = useMemo(() => {
@@ -2054,6 +2090,44 @@ export function PayrollView({
     }
   }
 
+  async function handleRecalculateUnlockedPayroll() {
+    setBusy(true);
+    try {
+      const res = await recalculateUnlockedPayroll(authUser, session.schoolId, {
+        monthLabel,
+        reason: `Explicit payroll recalculation triggered by ${session.name}`,
+      });
+      await load();
+      notify(
+        `Payroll recalculated for ${monthLabel}: ${res.updatedItemsCount} draft/approved payslips updated${
+          res.paidVarianceFlaggedCount > 0
+            ? ` and ${res.paidVarianceFlaggedCount} paid payslips flagged for variance adjustment.`
+            : '.'
+        }`,
+      );
+    } catch (err: any) {
+      notify(err?.message || 'Unable to recalculate payroll.', 'error');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function requestGenerateRun() {
+    if (!staff.length) {
+      notify('Add active staff members before generating payroll.', 'error');
+      return;
+    }
+    if (runs.some((r) => r.payload?.monthLabel === monthLabel)) {
+      notify(`A payroll run already exists for ${monthLabel}.`, 'error');
+      return;
+    }
+    if (!monthFinalization?.finalized && monthAttendanceStats.unapprovedCount > 0) {
+      setUnapprovedRunConfirmOpen(true);
+      return;
+    }
+    void generateRun();
+  }
+
   async function generateRun() {
     if (!staff.length) {
       notify('Add active staff members before generating payroll.', 'error');
@@ -2063,6 +2137,7 @@ export function PayrollView({
       notify(`A payroll run already exists for ${monthLabel}.`, 'error');
       return;
     }
+    setUnapprovedRunConfirmOpen(false);
     setBusy(true);
     try {
       // Compute across all active staff regardless of search/filter so batch run covers everyone
@@ -2247,6 +2322,13 @@ export function PayrollView({
     session.permissions.includes('*');
 
   async function approveRun(run: SchoolEntityDoc<any>) {
+    if (run.payload?.attendanceUnlockedRecomputeRequired) {
+      notify(
+        'Attendance was unlocked after this payroll run was created. Click "Recalculate Affected Payroll" before approving.',
+        'error',
+      );
+      return;
+    }
     if (run.payload?.createdByEmail === session.memberEmail && !isTopAuthority) {
       notify('Separation of duties: payroll creator cannot approve their own run.', 'error');
       return;
@@ -2408,7 +2490,7 @@ export function PayrollView({
                 <RotateCcw className="w-3 h-3" /> Use Calendar ({monthCalendarInfo.recommendedSalaryDivisorDays}d)
               </button>
             )}
-            <button type="button" disabled={busy} onClick={generateRun} className="erp-btn-primary">
+            <button type="button" disabled={busy} onClick={requestGenerateRun} className="erp-btn-primary">
               <Plus className="w-4 h-4" /> Generate Monthly Run
             </button>
           </div>
@@ -2419,17 +2501,59 @@ export function PayrollView({
               <CalendarCheck className="w-3.5 h-3.5" />
               Calendar Synced: {monthCalendarInfo.workingDaysCount} Working · {monthCalendarInfo.holidayDaysCount + monthCalendarInfo.vacationDaysCount} Holidays · {monthCalendarInfo.weeklyOffDaysCount} W.Off
             </span>
+            {monthAttendanceStats.locked > 0 && (
+              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-emerald-500/35 bg-emerald-500/15 text-emerald-300 font-semibold">
+                <LockKeyhole className="w-3 h-3" /> {monthAttendanceStats.locked} Locked Day(s)
+              </span>
+            )}
+            {monthAttendanceStats.unapprovedCount > 0 && (
+              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-amber-500/40 bg-amber-500/15 text-amber-200 font-semibold">
+                <AlertTriangle className="w-3 h-3" /> {monthAttendanceStats.unapprovedCount} Pending/Unapproved Day(s)
+              </span>
+            )}
           </div>
           {monthFinalization?.finalized ? (
             <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-emerald-500/40 bg-emerald-500/15 text-emerald-300 font-semibold">
-              <LockKeyhole className="w-3.5 h-3.5" /> Attendance Finalized ({monthFinalization.finalizedByName || 'HR'})
+              <LockKeyhole className="w-3.5 h-3.5" /> Attendance Finalized ({monthFinalization.finalizedByName || 'Super Admin'})
             </span>
           ) : (
             <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-amber-500/35 bg-amber-500/10 text-amber-200 font-medium">
-              Monthly Attendance Open (Live Sync)
+              Monthly Attendance Open (Draft / Live Sync)
             </span>
           )}
         </div>
+        {(unlockedRecomputeRuns.length > 0 || unlockedRecomputeItems.length > 0) && (
+          <div className="rounded-xl border border-rose-500/45 bg-rose-500/15 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="text-xs text-rose-100">
+              <p className="font-bold flex items-center gap-1.5 text-rose-200">
+                <AlertTriangle className="w-4 h-4 text-rose-400" />
+                Final Locked Attendance Was Unlocked for {monthLabel}
+              </p>
+              <p className="text-[11px] text-rose-200/90 mt-0.5">
+                Payroll figures were NOT silently altered. Review attendance corrections and trigger an explicit recalculation before approval/disbursement.
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={handleRecalculateUnlockedPayroll}
+              className="erp-btn-primary !bg-rose-600 hover:!bg-rose-500 whitespace-nowrap"
+            >
+              <RotateCcw className="w-3.5 h-3.5" /> Recalculate Affected Payroll
+            </button>
+          </div>
+        )}
+        {paidVarianceItems.length > 0 && (
+          <div className="rounded-xl border border-amber-500/45 bg-amber-500/15 p-3 text-xs text-amber-100">
+            <p className="font-bold flex items-center gap-1.5 text-amber-200">
+              <AlertTriangle className="w-4 h-4 text-amber-400" />
+              {paidVarianceItems.length} Disbursed (PAID) Payslip(s) Flagged for Attendance Variance Adjustment
+            </p>
+            <p className="text-[11px] text-amber-200/85 mt-0.5">
+              Paid payslips are preserved for ledger integrity. Review net salary differences in the Saved Employee Payslips table below for next-cycle recovery or arrears.
+            </p>
+          </div>
+        )}
       </div>
 
       {/* Interactive HR Teacher & Staff Salary + Payslip Worksheet Table */}
@@ -2927,7 +3051,20 @@ export function PayrollView({
             { key: 'cnt', header: 'Staff Count', render: (r) => r.payload?.staffCount },
             { key: 'tot', header: 'Total Net Pay', render: (r) => <b className="tabular-nums text-cyan-300">{formatMoney(r.payload?.totalNet)}</b> },
             { key: 'utr', header: 'UTR / Ref', render: (r) => r.payload?.utr || 'Pending' },
-            { key: 'status', header: 'Status', render: (r) => <StatusBadge status={r.status || 'DRAFT'} /> },
+            {
+              key: 'status',
+              header: 'Status',
+              render: (r) => (
+                <div className="space-y-1">
+                  <StatusBadge status={r.status || 'DRAFT'} />
+                  {r.payload?.attendanceUnlockedRecomputeRequired && (
+                    <span className="block text-[10px] font-semibold text-rose-300">
+                      Recalculation Required
+                    </span>
+                  )}
+                </div>
+              ),
+            },
             {
               key: 'act',
               header: 'Workflow',
@@ -3076,7 +3213,25 @@ export function PayrollView({
               },
             },
             { key: 'net', header: 'Net Salary', render: (r) => <b className="text-emerald-300 tabular-nums">{formatMoney(r.payload?.netSalary)}</b> },
-            { key: 'status', header: 'Status', render: (r) => <StatusBadge status={r.status || 'DRAFT'} /> },
+            {
+              key: 'status',
+              header: 'Status',
+              render: (r) => (
+                <div className="space-y-1">
+                  <StatusBadge status={r.status || 'DRAFT'} />
+                  {r.payload?.attendanceUnlockedRecomputeRequired && (
+                    <span className="block text-[10px] font-semibold text-rose-300">
+                      Recompute Pending
+                    </span>
+                  )}
+                  {r.payload?.postPaidVarianceReviewRequired && r.payload?.postPaidAttendanceVariance && (
+                    <span className="block text-[10px] font-semibold text-amber-300">
+                      Post-Pay Variance: {formatMoney(r.payload.postPaidAttendanceVariance.netVariance)}
+                    </span>
+                  )}
+                </div>
+              ),
+            },
             {
               key: 'pdf',
               header: 'Payslip',
@@ -3332,6 +3487,16 @@ export function PayrollView({
         busy={busy}
         onConfirm={deleteDraftRun}
         onCancel={() => setDeleteRunTarget(null)}
+      />
+
+      <ConfirmDialog
+        open={unapprovedRunConfirmOpen}
+        title={`Generate Draft Payroll with Unapproved Attendance (${monthLabel})?`}
+        message={`${monthAttendanceStats.unapprovedCount} day(s) in ${monthLabel} are still in Draft, Submitted, Returned, or Unlocked state (${monthAttendanceStats.locked} day(s) Final Locked). Generate a DRAFT payroll run now and lock remaining days before approval?`}
+        confirmLabel="Generate Draft Run"
+        busy={busy}
+        onConfirm={generateRun}
+        onCancel={() => setUnapprovedRunConfirmOpen(false)}
       />
     </div>
   );

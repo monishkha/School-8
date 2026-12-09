@@ -2397,7 +2397,7 @@ export async function markAttendanceBatch(
   schoolId: string,
   body: {
     date: string;
-    mode?: 'DRAFT' | 'SUBMITTED' | 'FINALIZED';
+    mode?: 'DRAFT' | 'SUBMITTED' | 'APPROVE_AND_LOCK' | 'FINALIZED';
     editReason?: string;
     bulkAction?: string;
     entries: Array<{
@@ -2410,6 +2410,7 @@ export async function markAttendanceBatch(
       shiftEnd?: string;
       breakMinutes?: number;
       isOvernightShift?: boolean;
+      isLate?: boolean;
       leaveType?: string;
       remarks?: string;
       overrideHoliday?: boolean;
@@ -2426,11 +2427,116 @@ export async function transitionAttendanceWorkflow(
     scope: 'DAY' | 'MONTH';
     date?: string;
     monthLabel?: string;
-    action: 'DRAFT' | 'SUBMIT' | 'FINALIZE' | 'REOPEN';
+    action: 'DRAFT' | 'SUBMIT' | 'APPROVE' | 'RETURN' | 'FINALIZE' | 'LOCK' | 'SELF_APPROVE_LOCK' | 'REOPEN' | 'UNLOCK';
     reason?: string;
+    pin?: string;
   },
 ) {
   return schoolApiRequest(authUser, 'POST', `/${schoolId}/attendance/workflow`, cleanPayload(body) as Record<string, any>);
+}
+
+export async function fetchAttendanceSecurityStatus(authUser: User, schoolId: string) {
+  return schoolApiRequest<{
+    pinConfigured: boolean;
+    updatedAt: string | null;
+    updatedBy: string | null;
+    isSuperAdmin: boolean;
+  }>(authUser, 'GET', `/${schoolId}/attendance/security-status`);
+}
+
+export async function setupAttendanceUnlockPin(
+  authUser: User,
+  schoolId: string,
+  body: { pin: string; currentPin?: string },
+) {
+  return schoolApiRequest<{ success: boolean; pinConfigured: boolean; updatedAt: string }>(
+    authUser,
+    'POST',
+    `/${schoolId}/attendance/pin`,
+    cleanPayload(body) as Record<string, any>,
+  );
+}
+
+export async function fetchPendingAttendanceApprovals(authUser: User, schoolId: string) {
+  return schoolApiRequest<{
+    pendingCount: number;
+    pending: Array<any>;
+    approved: Array<any>;
+    returned: Array<any>;
+    locked: Array<any>;
+    unlocked: Array<any>;
+    allWorkflows: Array<any>;
+    pinConfigured: boolean;
+    permissions: Record<string, boolean>;
+  }>(authUser, 'GET', `/${schoolId}/attendance/pending-approvals`);
+}
+
+export async function fetchAttendanceDayDetails(authUser: User, schoolId: string, date: string) {
+  const qs = new URLSearchParams({ date });
+  return schoolApiRequest<{
+    date: string;
+    workflowState: string;
+    dayWorkflow: any;
+    summary: any;
+    departmentSummaries: Array<any>;
+    rows: Array<any>;
+    snapshots: Array<SchoolEntityDoc<any>>;
+    auditLogs: Array<SchoolEntityDoc<any>>;
+    pinConfigured: boolean;
+    monthPayrollStatus: {
+      monthLabel: string;
+      hasRuns: boolean;
+      hasPaidRun: boolean;
+      recomputeRequired: boolean;
+      runCount: number;
+    };
+    permissions: Record<string, boolean>;
+  }>(authUser, 'GET', `/${schoolId}/attendance/day-details?${qs.toString()}`);
+}
+
+export async function approveAttendanceDay(
+  authUser: User,
+  schoolId: string,
+  body: { date: string; remarks?: string },
+) {
+  return schoolApiRequest(authUser, 'POST', `/${schoolId}/attendance/approve`, cleanPayload(body) as Record<string, any>);
+}
+
+export async function returnAttendanceDay(
+  authUser: User,
+  schoolId: string,
+  body: { date: string; reason: string },
+) {
+  return schoolApiRequest(authUser, 'POST', `/${schoolId}/attendance/return`, cleanPayload(body) as Record<string, any>);
+}
+
+export async function lockAttendanceDay(
+  authUser: User,
+  schoolId: string,
+  body: { date: string; selfApprove?: boolean; remarks?: string },
+) {
+  return schoolApiRequest(authUser, 'POST', `/${schoolId}/attendance/lock`, cleanPayload(body) as Record<string, any>);
+}
+
+export async function unlockAttendanceDay(
+  authUser: User,
+  schoolId: string,
+  body: { date: string; reason: string; pin: string },
+) {
+  return schoolApiRequest(authUser, 'POST', `/${schoolId}/attendance/unlock`, cleanPayload(body) as Record<string, any>);
+}
+
+export async function recalculateUnlockedPayroll(
+  authUser: User,
+  schoolId: string,
+  body: { monthLabel: string; reason?: string },
+) {
+  return schoolApiRequest<{
+    success: boolean;
+    monthLabel: string;
+    updatedItemsCount: number;
+    paidVarianceFlaggedCount: number;
+  }>(authUser, 'POST', `/${schoolId}/payroll/recalculate-unlocked`, cleanPayload(body) as Record<string, any>);
 }
 
 export async function fetchAttendanceReportData(

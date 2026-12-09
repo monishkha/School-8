@@ -876,13 +876,64 @@ export function StatusBadge({ status }: { status: string }) {
   const s = String(status || 'ACTIVE').toUpperCase();
   let cls = 'bg-sky-500/12 text-sky-300 border-sky-400/30';
   let dot = 'bg-sky-400';
-  if (['ACTIVE', 'VERIFIED', 'APPROVED', 'PAID', 'COMPLETED', 'PRESENT', 'SETTLED', 'RESOLVED', 'RETURNED', 'COVERED', 'READ', 'CONFIRMED'].includes(s)) {
+  if (
+    [
+      'ACTIVE',
+      'VERIFIED',
+      'APPROVED',
+      'PAID',
+      'COMPLETED',
+      'PRESENT',
+      'SETTLED',
+      'RESOLVED',
+      'RETURNED',
+      'COVERED',
+      'READ',
+      'CONFIRMED',
+      'LOCKED',
+      'FINALIZED',
+      'FINAL LOCKED',
+    ].includes(s)
+  ) {
     cls = 'bg-emerald-500/12 text-emerald-300 border-emerald-400/35';
     dot = 'bg-emerald-400';
-  } else if (['PENDING', 'UNDER_REVIEW', 'LATE', 'PARTIAL', 'OPEN', 'ISSUED', 'IN_PROGRESS', 'EXPIRING SOON', 'TRIALING', 'TRIAL', 'DRAFT', 'UNREAD'].includes(s)) {
+  } else if (
+    [
+      'PENDING',
+      'UNDER_REVIEW',
+      'SUBMITTED',
+      'PENDING_APPROVAL',
+      'LATE',
+      'PARTIAL',
+      'OPEN',
+      'ISSUED',
+      'IN_PROGRESS',
+      'EXPIRING SOON',
+      'TRIALING',
+      'TRIAL',
+      'DRAFT',
+      'UNREAD',
+      'UNLOCKED_FOR_CORRECTION',
+      'REOPENED',
+    ].includes(s)
+  ) {
     cls = 'bg-amber-500/12 text-amber-300 border-amber-400/35';
     dot = 'bg-amber-400';
-  } else if (['REJECTED', 'SUSPENDED', 'ARCHIVED', 'ABSENT', 'EXPIRED', 'OVERDUE', 'CANCELLED', 'WITHDRAWN', 'URGENT', 'HIGH'].includes(s)) {
+  } else if (
+    [
+      'REJECTED',
+      'RETURNED_FOR_CORRECTION',
+      'SUSPENDED',
+      'ARCHIVED',
+      'ABSENT',
+      'EXPIRED',
+      'OVERDUE',
+      'CANCELLED',
+      'WITHDRAWN',
+      'URGENT',
+      'HIGH',
+    ].includes(s)
+  ) {
     cls = 'bg-rose-500/12 text-rose-300 border-rose-400/35';
     dot = 'bg-rose-400';
   }

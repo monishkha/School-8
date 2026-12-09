@@ -346,6 +346,80 @@ export async function initPgStore(): Promise<void> {
       CREATE INDEX IF NOT EXISTS idx_erp_documents_collection ON erp_documents (collection_path);
       CREATE INDEX IF NOT EXISTS idx_erp_documents_school ON erp_documents (school_id);
       CREATE INDEX IF NOT EXISTS idx_erp_documents_access_emails ON erp_documents USING GIN ((data -> 'accessEmails'));
+
+      CREATE TABLE IF NOT EXISTS employee_attendance (
+        id TEXT PRIMARY KEY,
+        school_id TEXT NOT NULL,
+        staff_id TEXT NOT NULL,
+        attendance_date TEXT NOT NULL,
+        status TEXT NOT NULL,
+        in_time TEXT DEFAULT '',
+        out_time TEXT DEFAULT '',
+        is_late BOOLEAN NOT NULL DEFAULT FALSE,
+        late_minutes INTEGER NOT NULL DEFAULT 0,
+        working_hours NUMERIC(6,2) NOT NULL DEFAULT 0,
+        remarks TEXT DEFAULT '',
+        created_by TEXT,
+        updated_by TEXT,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        UNIQUE (school_id, staff_id, attendance_date)
+      );
+      CREATE INDEX IF NOT EXISTS idx_emp_att_school_date ON employee_attendance (school_id, attendance_date);
+      CREATE INDEX IF NOT EXISTS idx_emp_att_school_staff ON employee_attendance (school_id, staff_id);
+
+      CREATE TABLE IF NOT EXISTS attendance_day_workflows (
+        id TEXT PRIMARY KEY,
+        school_id TEXT NOT NULL,
+        attendance_date TEXT NOT NULL,
+        workflow_state TEXT NOT NULL DEFAULT 'DRAFT',
+        version INTEGER NOT NULL DEFAULT 1,
+        created_by TEXT,
+        submitted_by TEXT,
+        submitted_at TIMESTAMPTZ,
+        approved_by TEXT,
+        approved_at TIMESTAMPTZ,
+        locked_by TEXT,
+        locked_at TIMESTAMPTZ,
+        returned_by TEXT,
+        returned_at TIMESTAMPTZ,
+        correction_reason TEXT,
+        unlocked_by TEXT,
+        unlocked_at TIMESTAMPTZ,
+        unlock_reason TEXT,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        UNIQUE (school_id, attendance_date)
+      );
+      CREATE INDEX IF NOT EXISTS idx_att_wf_school_state ON attendance_day_workflows (school_id, workflow_state);
+
+      CREATE TABLE IF NOT EXISTS attendance_audit_logs (
+        id TEXT PRIMARY KEY,
+        school_id TEXT NOT NULL,
+        user_id TEXT NOT NULL,
+        user_role TEXT NOT NULL,
+        action TEXT NOT NULL,
+        attendance_date TEXT,
+        employee_id TEXT,
+        previous_value JSONB,
+        new_value JSONB,
+        action_reason TEXT DEFAULT '',
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+      CREATE INDEX IF NOT EXISTS idx_att_audit_school_date ON attendance_audit_logs (school_id, attendance_date);
+
+      CREATE TABLE IF NOT EXISTS attendance_snapshots (
+        id TEXT PRIMARY KEY,
+        school_id TEXT NOT NULL,
+        attendance_date TEXT NOT NULL,
+        version INTEGER NOT NULL DEFAULT 1,
+        workflow_state TEXT NOT NULL,
+        reason TEXT DEFAULT '',
+        captured_by TEXT,
+        records JSONB NOT NULL DEFAULT '[]'::jsonb,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+      CREATE INDEX IF NOT EXISTS idx_att_snap_school_date ON attendance_snapshots (school_id, attendance_date);
     `);
     fallbackActive = false;
     schemaInitialized = true;
@@ -521,8 +595,17 @@ export async function pgCommit(ops: CommitWriteOp[]): Promise<void> {
         if (!cleanPath) continue;
         const { collectionPath, docId, schoolId } = splitDocPath(cleanPath);
 
+        if (collectionPath.endsWith('/attendance_audit_logs') && (op.mode === 'delete' || op.mode === 'update')) {
+          const err: any = new Error('Audit logs are immutable and cannot be edited or deleted.');
+          err.statusCode = 403;
+          throw err;
+        }
+
         if (op.mode === 'delete') {
           await client.query('DELETE FROM erp_documents WHERE doc_path = $1', [cleanPath]);
+          if (collectionPath.endsWith('/staff_attendance') && schoolId) {
+            await client.query('DELETE FROM employee_attendance WHERE id = $1 AND school_id = $2', [docId, schoolId]);
+          }
           continue;
         }
 
@@ -531,6 +614,7 @@ export async function pgCommit(ops: CommitWriteOp[]): Promise<void> {
           patch.id = docId;
         }
 
+        let effectiveDoc: Record<string, any> = patch;
         if (op.mode === 'create') {
           const existing = await client.query('SELECT 1 FROM erp_documents WHERE doc_path = $1', [cleanPath]);
           if (existing.rows.length > 0) {
@@ -556,6 +640,7 @@ export async function pgCommit(ops: CommitWriteOp[]): Promise<void> {
             throw err;
           }
           const merged = { ...(existingRes.rows[0].data || {}), ...patch };
+          effectiveDoc = merged;
           const userEmail = typeof merged.userEmail === 'string' ? merged.userEmail : null;
           const status = typeof merged.status === 'string' ? merged.status : null;
           await client.query(
@@ -572,6 +657,7 @@ export async function pgCommit(ops: CommitWriteOp[]): Promise<void> {
             ? { ...(existingRes.rows[0].data || {}), ...patch }
             : patch;
           if (!merged.id && docId) merged.id = docId;
+          effectiveDoc = merged;
           const userEmail = typeof merged.userEmail === 'string' ? merged.userEmail : null;
           const status = typeof merged.status === 'string' ? merged.status : null;
           await client.query(
@@ -580,6 +666,97 @@ export async function pgCommit(ops: CommitWriteOp[]): Promise<void> {
              ON CONFLICT (doc_path)
              DO UPDATE SET data = EXCLUDED.data, user_email = EXCLUDED.user_email, status = EXCLUDED.status, updated_at = NOW()`,
             [cleanPath, collectionPath, docId, schoolId, userEmail, status, JSON.stringify(merged)],
+          );
+        }
+
+        // Sync normalized attendance tables inside the same PostgreSQL transaction
+        if (schoolId && collectionPath.endsWith('/staff_attendance')) {
+          const recType = String(effectiveDoc.recordType || '');
+          const p = effectiveDoc.payload || {};
+          if (recType === 'staff_attendance' && p.staffId && p.date) {
+            await client.query(
+              `INSERT INTO employee_attendance (id, school_id, staff_id, attendance_date, status, in_time, out_time, is_late, late_minutes, working_hours, remarks, created_by, updated_by, created_at, updated_at)
+               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, NOW(), NOW())
+               ON CONFLICT (school_id, staff_id, attendance_date)
+               DO UPDATE SET status = EXCLUDED.status, in_time = EXCLUDED.in_time, out_time = EXCLUDED.out_time, is_late = EXCLUDED.is_late, late_minutes = EXCLUDED.late_minutes, working_hours = EXCLUDED.working_hours, remarks = EXCLUDED.remarks, updated_by = EXCLUDED.updated_by, updated_at = NOW()`,
+              [
+                docId,
+                schoolId,
+                String(p.staffId),
+                String(p.date),
+                String(p.status || 'present'),
+                String(p.inTime || ''),
+                String(p.outTime || ''),
+                Boolean(p.isLate),
+                Math.round(Number(p.lateMinutes || 0)),
+                Number(p.workingHours || 0),
+                String(p.remarks || ''),
+                String(p.createdBy || p.markedBy || ''),
+                String(p.updatedBy || p.markedBy || ''),
+              ],
+            );
+          } else if (recType === 'attendance_day_workflow' && p.date) {
+            await client.query(
+              `INSERT INTO attendance_day_workflows (id, school_id, attendance_date, workflow_state, version, created_by, submitted_by, submitted_at, approved_by, approved_at, locked_by, locked_at, returned_by, returned_at, correction_reason, unlocked_by, unlocked_at, unlock_reason, created_at, updated_at)
+               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, NOW(), NOW())
+               ON CONFLICT (school_id, attendance_date)
+               DO UPDATE SET workflow_state = EXCLUDED.workflow_state, version = EXCLUDED.version, submitted_by = EXCLUDED.submitted_by, submitted_at = EXCLUDED.submitted_at, approved_by = EXCLUDED.approved_by, approved_at = EXCLUDED.approved_at, locked_by = EXCLUDED.locked_by, locked_at = EXCLUDED.locked_at, returned_by = EXCLUDED.returned_by, returned_at = EXCLUDED.returned_at, correction_reason = EXCLUDED.correction_reason, unlocked_by = EXCLUDED.unlocked_by, unlocked_at = EXCLUDED.unlocked_at, unlock_reason = EXCLUDED.unlock_reason, updated_at = NOW()`,
+              [
+                docId,
+                schoolId,
+                String(p.date),
+                String(p.workflowState || 'DRAFT'),
+                Math.max(1, Number(p.version || 1)),
+                p.createdBy || null,
+                p.submittedBy || null,
+                p.submittedAt || null,
+                p.approvedBy || null,
+                p.approvedAt || null,
+                p.lockedBy || p.finalizedBy || null,
+                p.lockedAt || p.finalizedAt || null,
+                p.returnedBy || null,
+                p.returnedAt || null,
+                p.correctionReason || null,
+                p.unlockedBy || p.reopenedBy || null,
+                p.unlockedAt || p.reopenedAt || null,
+                p.unlockReason || p.reopenReason || null,
+              ],
+            );
+          } else if (recType === 'attendance_snapshot' && p.date) {
+            await client.query(
+              `INSERT INTO attendance_snapshots (id, school_id, attendance_date, version, workflow_state, reason, captured_by, records, created_at)
+               VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, NOW())
+               ON CONFLICT (id) DO NOTHING`,
+              [
+                docId,
+                schoolId,
+                String(p.date),
+                Math.max(1, Number(p.version || 1)),
+                String(p.workflowState || ''),
+                String(p.reason || ''),
+                String(p.capturedBy || ''),
+                JSON.stringify(Array.isArray(p.records) ? p.records : []),
+              ],
+            );
+          }
+        } else if (schoolId && collectionPath.endsWith('/attendance_audit_logs') && op.mode === 'create') {
+          const p = effectiveDoc.payload || {};
+          await client.query(
+            `INSERT INTO attendance_audit_logs (id, school_id, user_id, user_role, action, attendance_date, employee_id, previous_value, new_value, action_reason, created_at)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9::jsonb, $10, NOW())
+             ON CONFLICT (id) DO NOTHING`,
+            [
+              docId,
+              schoolId,
+              String(p.userId || effectiveDoc.createdByUid || ''),
+              String(p.userRole || 'staff'),
+              String(p.action || 'ATTENDANCE_ACTION'),
+              p.date ? String(p.date) : null,
+              p.employeeId ? String(p.employeeId) : null,
+              p.previousValue !== undefined ? JSON.stringify(p.previousValue) : null,
+              p.newValue !== undefined ? JSON.stringify(p.newValue) : null,
+              String(p.reason || ''),
+            ],
           );
         }
       }
@@ -599,7 +776,13 @@ export async function pgCommit(ops: CommitWriteOp[]): Promise<void> {
     for (const op of ops) {
       const cleanPath = normalizeDocPath(op.docPath);
       if (!cleanPath) continue;
-      const { docId } = splitDocPath(cleanPath);
+      const { collectionPath, docId } = splitDocPath(cleanPath);
+
+      if (collectionPath.endsWith('/attendance_audit_logs') && (op.mode === 'delete' || op.mode === 'update')) {
+        const err: any = new Error('Audit logs are immutable and cannot be edited or deleted.');
+        err.statusCode = 403;
+        throw err;
+      }
 
       if (op.mode === 'delete') {
         memoryDocs.delete(cleanPath);

@@ -16,6 +16,7 @@ import {
   assertStudentAttendanceTeacherAccess,
   doesEmployeeBelongToScope,
   hasAttendanceActionPerm,
+  isSuperAdminActor,
   mountAttendanceRoutes,
   resolveAttendanceScope,
 } from './attendanceRoutes.ts';
@@ -23,6 +24,7 @@ import {
   extractDayWorkflows,
   extractMonthlyFinalizations,
   isAttendanceMetaRecord,
+  isWorkflowEditableByHr,
 } from '../src/lib/attendanceEngine.ts';
 import {
   buildAuditEventTargetModules,
@@ -113,7 +115,7 @@ const ALLOWED_SCHOOL_SUBCOLLECTIONS = new Set([
   'employee_activity_logs',
   'students', 'admissions', 'guardians', 'classes', 'subjects',
   'timetable', 'substitutions',
-  'attendance', 'staff_attendance', 'attendance_audit_logs', 'fee_structures', 'fees', 'fee_receipts', 'fee_refunds',
+  'attendance', 'staff_attendance', 'attendance_audit_logs', 'attendance_snapshots', 'fee_structures', 'fees', 'fee_receipts', 'fee_refunds',
   'salary_runs', 'payroll_items', 'overtime_entries', 'leave_requests',
   'approvals', 'ledger_entries', 'fund_requests', 'fund_disbursements',
   'fund_expenses', 'expense_categories', 'fund_settlements', 'buses', 'drivers', 'transport_routes',
@@ -704,11 +706,16 @@ export function createSchoolRouter(deps: SchoolRoutesDeps) {
             message: teacherCheck.message || 'Permission denied for student attendance.',
           });
         }
+      } else if (subcollection === 'attendance_audit_logs' || subcollection === 'attendance_snapshots') {
+        return res.status(403).json({
+          error: 'IMMUTABLE_AUDIT_RECORD',
+          message: 'Attendance audit logs and version snapshots are immutable and system-managed.',
+        });
       } else if (subcollection === 'staff_attendance') {
         const isMeta = isAttendanceMetaRecord({ recordType } as any);
         if (isMeta) {
-          if (!hasAttendanceActionPerm(ctx, 'finalize') && !hasAttendanceActionPerm(ctx, 'reopen')) {
-            return res.status(403).json({ error: 'Permission denied to change attendance workflow lock.' });
+          if (!isSuperAdminActor(ctx)) {
+            return res.status(403).json({ error: 'Only Super Admin can change attendance workflow lock.' });
           }
         } else {
           if (!hasAttendanceActionPerm(ctx, 'mark')) {
@@ -731,11 +738,32 @@ export function createSchoolRouter(deps: SchoolRoutesDeps) {
           if (dateStr) {
             const monthFins = extractMonthlyFinalizations(existingAtt);
             const dayWfs = extractDayWorkflows(existingAtt);
-            if (monthFins.get(dateStr.slice(0, 7))?.finalized || dayWfs.get(dateStr)?.workflowState === 'FINALIZED') {
+            const wfState = dayWfs.get(dateStr)?.workflowState || 'DRAFT';
+            if (monthFins.get(dateStr.slice(0, 7))?.finalized || wfState === 'LOCKED') {
               return res.status(409).json({
                 error: 'ATTENDANCE_FINALIZED_LOCKED',
-                message: 'Attendance for this period is finalized. Reopen attendance before modifying records.',
+                message: 'Attendance for this period is Final Locked. Super Admin must unlock it before modifying records.',
               });
+            }
+            if (!isSuperAdminActor(ctx) && !isWorkflowEditableByHr(wfState)) {
+              return res.status(403).json({
+                error: 'ATTENDANCE_LOCKED_FOR_HR',
+                message: `Attendance for ${dateStr} is ${wfState}. HR Staff cannot edit until Super Admin returns or unlocks it.`,
+              });
+            }
+            if (payload?.staffId) {
+              const dup = existingAtt.find(
+                (r) =>
+                  !isAttendanceMetaRecord(r) &&
+                  String(r.payload?.date || '').slice(0, 10) === dateStr &&
+                  String(r.payload?.staffId || '') === String(payload.staffId),
+              );
+              if (dup) {
+                return res.status(409).json({
+                  error: 'DUPLICATE_ATTENDANCE_RECORD',
+                  message: `Attendance for employee "${payload.staffId}" on ${dateStr} already exists.`,
+                });
+              }
             }
           }
         }
@@ -850,9 +878,35 @@ export function createSchoolRouter(deps: SchoolRoutesDeps) {
         }
       }
 
-      // Prevent disabling core school_modules or school_settings/modules via generic record route
+      // Prevent disabling core school_modules or attendance_security via generic record route
       if (subcollection === 'school_settings' && docId === 'modules' && !ctx.isPlatformOwner) {
         return res.status(403).json({ error: 'Only Super Admin can change school module access.' });
+      }
+      if (subcollection === 'school_settings' && docId === 'attendance_security') {
+        return res.status(403).json({ error: 'Attendance Unlock PIN must be managed via /attendance/pin.' });
+      }
+
+      if (subcollection === 'salary_runs' && payload?.monthLabel) {
+        const monthLabelStr = String(payload.monthLabel).trim();
+        const [existingRuns, rawAtt] = await Promise.all([
+          fsListCollection<SchoolEntityDoc<any>>(ctx.idToken, `schools/${schoolId}/salary_runs`).catch(() => []),
+          fsListCollection<SchoolEntityDoc<any>>(ctx.idToken, `schools/${schoolId}/staff_attendance`).catch(() => []),
+        ]);
+        if (existingRuns.some((r) => String(r.payload?.monthLabel || '').trim() === monthLabelStr)) {
+          return res.status(409).json({
+            error: 'DUPLICATE_PAYROLL_RUN',
+            message: `A payroll run already exists for ${monthLabelStr}.`,
+          });
+        }
+        const dayWfs = extractDayWorkflows(rawAtt);
+        const monthWfs = Array.from(dayWfs.values()).filter((w) => w.date.startsWith(monthLabelStr));
+        const lockedDaysCount = monthWfs.filter((w) => w.workflowState === 'LOCKED').length;
+        const draftOrPendingDaysCount = monthWfs.filter((w) => w.workflowState !== 'LOCKED').length;
+        payload.attendanceVerification = {
+          lockedDaysCount,
+          draftOrPendingDaysCount,
+          hasUnapprovedAttendance: draftOrPendingDaysCount > 0,
+        };
       }
 
       const accessEmails = Array.from(
@@ -932,6 +986,15 @@ export function createSchoolRouter(deps: SchoolRoutesDeps) {
       if (subcollection === 'school_settings' && docId === 'modules') {
         return res.status(403).json({ error: 'Only Super Admin can change school module access.' });
       }
+      if (subcollection === 'school_settings' && docId === 'attendance_security') {
+        return res.status(403).json({ error: 'Attendance Unlock PIN must be managed via /attendance/pin.' });
+      }
+      if (subcollection === 'attendance_audit_logs' || subcollection === 'attendance_snapshots') {
+        return res.status(403).json({
+          error: 'IMMUTABLE_AUDIT_RECORD',
+          message: 'Attendance audit logs and version snapshots are immutable and cannot be edited.',
+        });
+      }
 
       const resolved = await resolveContext(req, schoolId);
       if (resolved.errorStatus || !resolved.ctx) {
@@ -971,12 +1034,8 @@ export function createSchoolRouter(deps: SchoolRoutesDeps) {
       } else if (subcollection === 'staff_attendance') {
         const isMeta = isAttendanceMetaRecord(existing);
         if (isMeta) {
-          const nextFinalized = nextPayload?.finalized === false || req.body?.status === 'OPEN' || nextPayload?.workflowState === 'DRAFT';
-          if (nextFinalized && !hasAttendanceActionPerm(ctx, 'reopen')) {
-            return res.status(403).json({ error: 'Only authorized admins/HR managers can reopen finalized attendance.' });
-          }
-          if (!nextFinalized && !hasAttendanceActionPerm(ctx, 'finalize')) {
-            return res.status(403).json({ error: 'Permission denied to finalize attendance.' });
+          if (!isSuperAdminActor(ctx)) {
+            return res.status(403).json({ error: 'Only Super Admin can modify attendance lock or workflow records.' });
           }
         } else {
           if (!hasAttendanceActionPerm(ctx, 'edit')) {
@@ -999,10 +1058,17 @@ export function createSchoolRouter(deps: SchoolRoutesDeps) {
           if (dateStr) {
             const monthFins = extractMonthlyFinalizations(existingAtt);
             const dayWfs = extractDayWorkflows(existingAtt);
-            if (monthFins.get(dateStr.slice(0, 7))?.finalized || dayWfs.get(dateStr)?.workflowState === 'FINALIZED') {
+            const wfState = dayWfs.get(dateStr)?.workflowState || 'DRAFT';
+            if (monthFins.get(dateStr.slice(0, 7))?.finalized || wfState === 'LOCKED') {
               return res.status(409).json({
                 error: 'ATTENDANCE_FINALIZED_LOCKED',
-                message: 'Attendance for this period is finalized. Reopen attendance before modifying records.',
+                message: 'Attendance for this period is Final Locked. Super Admin must unlock it before modifying records.',
+              });
+            }
+            if (!isSuperAdminActor(ctx) && !isWorkflowEditableByHr(wfState)) {
+              return res.status(403).json({
+                error: 'ATTENDANCE_LOCKED_FOR_HR',
+                message: `Attendance for ${dateStr} is ${wfState}. HR Staff cannot edit until Super Admin returns or unlocks it.`,
               });
             }
           }
@@ -1146,8 +1212,16 @@ export function createSchoolRouter(deps: SchoolRoutesDeps) {
       if (!ALLOWED_SCHOOL_SUBCOLLECTIONS.has(subcollection) || !isValidDocId(docId)) {
         return res.status(400).json({ error: 'Invalid subcollection or document ID.' });
       }
-      if (subcollection === 'school_settings' || subcollection === 'school_audit_logs') {
-        return res.status(403).json({ error: 'Protected collection cannot be deleted.' });
+      if (
+        subcollection === 'school_settings' ||
+        subcollection === 'school_audit_logs' ||
+        subcollection === 'attendance_audit_logs' ||
+        subcollection === 'attendance_snapshots'
+      ) {
+        return res.status(403).json({
+          error: 'IMMUTABLE_AUDIT_RECORD',
+          message: 'Protected audit/snapshot/settings records cannot be deleted.',
+        });
       }
       const resolved = await resolveContext(req, schoolId);
       if (resolved.errorStatus || !resolved.ctx) {
@@ -1181,8 +1255,24 @@ export function createSchoolRouter(deps: SchoolRoutesDeps) {
           });
         }
       } else if (subcollection === 'staff_attendance') {
-        if (!hasAttendanceActionPerm(ctx, 'edit')) {
-          return res.status(403).json({ error: 'Permission denied to delete employee attendance.' });
+        if (!isSuperAdminActor(ctx)) {
+          return res.status(403).json({
+            error: 'ATTENDANCE_DELETE_FORBIDDEN',
+            message: 'HR Staff and standard users cannot delete employee attendance records.',
+          });
+        }
+        const existingAtt = await fsListCollection<SchoolEntityDoc<any>>(ctx.idToken, `schools/${schoolId}/staff_attendance`).catch(() => []);
+        const dateStr = String(existing.payload?.date || '').slice(0, 10);
+        if (dateStr) {
+          const monthFins = extractMonthlyFinalizations(existingAtt);
+          const dayWfs = extractDayWorkflows(existingAtt);
+          const wfState = dayWfs.get(dateStr)?.workflowState || 'DRAFT';
+          if (monthFins.get(dateStr.slice(0, 7))?.finalized || wfState === 'LOCKED' || wfState === 'APPROVED' || wfState === 'SUBMITTED') {
+            return res.status(409).json({
+              error: 'ATTENDANCE_FINALIZED_LOCKED',
+              message: `Cannot delete attendance record while day status is ${wfState}.`,
+            });
+          }
         }
       } else if (!ctx.isSchoolAdmin && !ctx.isPlatformOwner && !ctx.permissions.includes('*')) {
         const permReq = getRequiredPermissionForSubcollection(subcollection, 'DELETE');

@@ -383,11 +383,40 @@ describe('Attendance Routes, Teacher-Only Student Attendance & Department RBAC',
     expect(validRes.status).toBe(200);
   });
 
-  it('enforces attendance day workflow states (SUBMITTED edit reason, FINALIZED lock, REOPEN) and school isolation', async () => {
+  it('1–6. Enforces HR Staff Draft/Submit lifecycle while strictly blocking Edit-after-Submit, Delete, Approve, Final Lock, and PIN Management', async () => {
     const { server, baseUrl } = await startSchoolTestServer();
     servers.push(server);
 
-    // Save as SUBMITTED by HR
+    // 1. HR marks & saves Draft
+    const draftRes = await fetch(`${baseUrl}/sch_test/attendance/mark`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-test-email': 'hr@apex.edu' },
+      body: JSON.stringify({
+        date: '2026-10-13',
+        mode: 'DRAFT',
+        entries: [
+          { staffId: 'emp_driver', status: 'present', inTime: '07:00', outTime: '15:00' },
+          { staffId: 'emp_teacher', status: 'absent' },
+        ],
+      }),
+    });
+    expect(draftRes.status).toBe(200);
+    const draftJson: any = await draftRes.json();
+    expect(draftJson.workflowState).toBe('DRAFT');
+
+    // 2. HR edits Draft before submission (marks teacher present + explicit Late)
+    const editDraftRes = await fetch(`${baseUrl}/sch_test/attendance/mark`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-test-email': 'hr@apex.edu' },
+      body: JSON.stringify({
+        date: '2026-10-13',
+        mode: 'DRAFT',
+        entries: [{ staffId: 'emp_teacher', status: 'present', inTime: '09:15', outTime: '15:30', isLate: true }],
+      }),
+    });
+    expect(editDraftRes.status).toBe(200);
+
+    // 3. HR submits Draft -> SUBMITTED + creates notification for Super Admin
     const submitRes = await fetch(`${baseUrl}/sch_test/attendance/mark`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-test-email': 'hr@apex.edu' },
@@ -396,70 +425,520 @@ describe('Attendance Routes, Teacher-Only Student Attendance & Department RBAC',
         mode: 'SUBMITTED',
         entries: [
           { staffId: 'emp_driver', status: 'present', inTime: '07:00', outTime: '15:00' },
-          { staffId: 'emp_teacher', status: 'present', inTime: '09:00', outTime: '15:30' },
+          { staffId: 'emp_teacher', status: 'present', inTime: '09:15', outTime: '15:30', isLate: true },
         ],
       }),
     });
     expect(submitRes.status).toBe(200);
+    const submitJson: any = await submitRes.json();
+    expect(submitJson.workflowState).toBe('SUBMITTED');
+    const notifs = Array.from(mockStore.entries()).filter(([k]) => k.startsWith('notifications/'));
+    expect(notifs.some(([, v]) => v.category === 'ATTENDANCE_PENDING_APPROVAL')).toBe(true);
 
-    // Modifying SUBMITTED attendance without editReason -> 400 EDIT_REASON_REQUIRED
-    const noReasonRes = await fetch(`${baseUrl}/sch_test/attendance/mark`, {
+    // 4. HR tries to edit SUBMITTED attendance -> 403 ATTENDANCE_LOCKED_FOR_HR
+    const hrEditAfterSubmit = await fetch(`${baseUrl}/sch_test/attendance/mark`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-test-email': 'hr@apex.edu' },
-      body: JSON.stringify({
-        date: '2026-10-13',
-        mode: 'SUBMITTED',
-        entries: [{ staffId: 'emp_teacher', status: 'half_day', inTime: '09:00', outTime: '13:00' }],
-      }),
-    });
-    expect(noReasonRes.status).toBe(400);
-    const noReasonJson: any = await noReasonRes.json();
-    expect(noReasonJson.error).toBe('EDIT_REASON_REQUIRED');
-
-    // Finalize Day
-    const finRes = await fetch(`${baseUrl}/sch_test/attendance/workflow`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-test-email': 'hr@apex.edu' },
-      body: JSON.stringify({ scope: 'DAY', date: '2026-10-13', action: 'FINALIZE' }),
-    });
-    expect(finRes.status).toBe(200);
-
-    // Editing FINALIZED day -> 409 ATTENDANCE_FINALIZED_LOCKED
-    const lockedRes = await fetch(`${baseUrl}/sch_test/attendance/mark`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-test-email': 'admin@apex.edu' },
       body: JSON.stringify({
         date: '2026-10-13',
         mode: 'DRAFT',
-        editReason: 'Attempt edit while locked',
-        entries: [{ staffId: 'emp_teacher', status: 'absent' }],
+        editReason: 'Trying to edit after submit',
+        entries: [{ staffId: 'emp_teacher', status: 'half_day', inTime: '09:00', outTime: '13:00' }],
       }),
     });
-    expect(lockedRes.status).toBe(409);
+    expect(hrEditAfterSubmit.status).toBe(403);
+    expect(((await hrEditAfterSubmit.json()) as any).error).toBe('ATTENDANCE_LOCKED_FOR_HR');
 
-    // Reopen Day -> unlocks cleanly
-    const reopenRes = await fetch(`${baseUrl}/sch_test/attendance/workflow`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-test-email': 'admin@apex.edu' },
-      body: JSON.stringify({ scope: 'DAY', date: '2026-10-13', action: 'REOPEN', reason: 'Medical certificate verified' }),
+    // 5. HR tries to delete an attendance record -> 403 ATTENDANCE_DELETE_FORBIDDEN
+    const savedRecEntry = Array.from(mockStore.entries()).find(
+      ([k, v]) => k.startsWith('schools/sch_test/staff_attendance/') && v.recordType === 'staff_attendance',
+    );
+    expect(savedRecEntry).toBeDefined();
+    const hrDeleteRes = await fetch(`${baseUrl}/sch_test/records/staff_attendance/${savedRecEntry![1].id}`, {
+      method: 'DELETE',
+      headers: { 'x-test-email': 'hr@apex.edu' },
     });
-    expect(reopenRes.status).toBe(200);
+    expect(hrDeleteRes.status).toBe(403);
+    expect(((await hrDeleteRes.json()) as any).error).toBe('ATTENDANCE_DELETE_FORBIDDEN');
 
-    // Audit logs recorded both actions
-    const auditRes = await fetch(`${baseUrl}/sch_test/attendance/audit-logs?date=2026-10-13`, {
+    // 6. HR tries Approve / Return / Lock / Self-Approve-Lock / PIN Setup -> all 403
+    const hrApprove = await fetch(`${baseUrl}/sch_test/attendance/approve`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-test-email': 'hr@apex.edu' },
+      body: JSON.stringify({ date: '2026-10-13' }),
+    });
+    expect(hrApprove.status).toBe(403);
+
+    const hrReturn = await fetch(`${baseUrl}/sch_test/attendance/return`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-test-email': 'hr@apex.edu' },
+      body: JSON.stringify({ date: '2026-10-13', reason: 'Attempt return' }),
+    });
+    expect(hrReturn.status).toBe(403);
+
+    const hrLock = await fetch(`${baseUrl}/sch_test/attendance/lock`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-test-email': 'hr@apex.edu' },
+      body: JSON.stringify({ date: '2026-10-13' }),
+    });
+    expect(hrLock.status).toBe(403);
+
+    const hrSelfLock = await fetch(`${baseUrl}/sch_test/attendance/mark`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-test-email': 'hr@apex.edu' },
+      body: JSON.stringify({
+        date: '2026-10-14',
+        mode: 'APPROVE_AND_LOCK',
+        entries: [{ staffId: 'emp_driver', status: 'present', inTime: '08:00', outTime: '16:00' }],
+      }),
+    });
+    expect(hrSelfLock.status).toBe(403);
+
+    const hrPin = await fetch(`${baseUrl}/sch_test/attendance/pin`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-test-email': 'hr@apex.edu' },
+      body: JSON.stringify({ pin: '9988' }),
+    });
+    expect(hrPin.status).toBe(403);
+  });
+
+  it('7–12. Super Admin Pending Queue, Return w/ Mandatory Reason, HR Resubmission, Approval, Final Lock, and Post-Lock Edit Block', async () => {
+    const { server, baseUrl } = await startSchoolTestServer();
+    servers.push(server);
+
+    // HR submits 2026-10-14
+    const sub = await fetch(`${baseUrl}/sch_test/attendance/mark`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-test-email': 'hr@apex.edu' },
+      body: JSON.stringify({
+        date: '2026-10-14',
+        mode: 'SUBMITTED',
+        entries: [
+          { staffId: 'emp_driver', status: 'present', inTime: '07:00', outTime: '15:00' },
+          { staffId: 'emp_teacher', status: 'absent' },
+        ],
+      }),
+    });
+    expect(sub.status).toBe(200);
+
+    // 7. Super Admin views pending-approvals & day-details
+    const queueRes = await fetch(`${baseUrl}/sch_test/attendance/pending-approvals`, {
       headers: { 'x-test-email': 'admin@apex.edu' },
     });
-    expect(auditRes.status).toBe(200);
-    const auditJson: any = await auditRes.json();
-    expect(auditJson.records.length).toBeGreaterThanOrEqual(2);
+    expect(queueRes.status).toBe(200);
+    const queueJson: any = await queueRes.json();
+    expect(queueJson.pendingCount).toBe(1);
+    expect(queueJson.pending[0].date).toBe('2026-10-14');
 
-    // Cross-school payload tampering rejected
+    const detailsRes = await fetch(`${baseUrl}/sch_test/attendance/day-details?date=2026-10-14`, {
+      headers: { 'x-test-email': 'admin@apex.edu' },
+    });
+    expect(detailsRes.status).toBe(200);
+    const detailsJson: any = await detailsRes.json();
+    expect(detailsJson.workflowState).toBe('SUBMITTED');
+    expect(detailsJson.rows.length).toBe(2);
+
+    // 8. Return requires mandatory reason; valid return creates snapshot + RETURNED_FOR_CORRECTION
+    const badReturn = await fetch(`${baseUrl}/sch_test/attendance/return`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-test-email': 'admin@apex.edu' },
+      body: JSON.stringify({ date: '2026-10-14', reason: '' }),
+    });
+    expect(badReturn.status).toBe(400);
+
+    const goodReturn = await fetch(`${baseUrl}/sch_test/attendance/return`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-test-email': 'admin@apex.edu' },
+      body: JSON.stringify({ date: '2026-10-14', reason: 'Teacher biometric punch was delayed; update Leave/Present.' }),
+    });
+    expect(goodReturn.status).toBe(200);
+    const retJson: any = await goodReturn.json();
+    expect(retJson.workflowState).toBe('RETURNED_FOR_CORRECTION');
+    expect(retJson.version).toBe(2);
+    const snapshots = Array.from(mockStore.entries()).filter(([k]) =>
+      k.startsWith('schools/sch_test/attendance_snapshots/'),
+    );
+    expect(snapshots.length).toBe(1);
+
+    // 9. HR can now edit RETURNED_FOR_CORRECTION and resubmit
+    const hrResubmit = await fetch(`${baseUrl}/sch_test/attendance/mark`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-test-email': 'hr@apex.edu' },
+      body: JSON.stringify({
+        date: '2026-10-14',
+        mode: 'SUBMITTED',
+        entries: [
+          { staffId: 'emp_driver', status: 'present', inTime: '07:00', outTime: '15:00' },
+          { staffId: 'emp_teacher', status: 'paid_leave', remarks: 'Medical leave approved' },
+        ],
+      }),
+    });
+    expect(hrResubmit.status).toBe(200);
+    expect(((await hrResubmit.json()) as any).workflowState).toBe('SUBMITTED');
+
+    // 10. Super Admin approves HR submission -> APPROVED
+    const approveRes = await fetch(`${baseUrl}/sch_test/attendance/approve`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-test-email': 'admin@apex.edu' },
+      body: JSON.stringify({ date: '2026-10-14', remarks: 'Verified with leave register' }),
+    });
+    expect(approveRes.status).toBe(200);
+    expect(((await approveRes.json()) as any).workflowState).toBe('APPROVED');
+
+    // 11. Super Admin Final Locks -> LOCKED
+    const lockRes = await fetch(`${baseUrl}/sch_test/attendance/lock`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-test-email': 'admin@apex.edu' },
+      body: JSON.stringify({ date: '2026-10-14' }),
+    });
+    expect(lockRes.status).toBe(200);
+    expect(((await lockRes.json()) as any).workflowState).toBe('LOCKED');
+
+    // 12. Both HR & Super Admin cannot edit LOCKED day without unlocking
+    for (const email of ['hr@apex.edu', 'admin@apex.edu']) {
+      const blockedMark = await fetch(`${baseUrl}/sch_test/attendance/mark`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-test-email': email },
+        body: JSON.stringify({
+          date: '2026-10-14',
+          mode: 'DRAFT',
+          entries: [{ staffId: 'emp_teacher', status: 'absent' }],
+        }),
+      });
+      expect(blockedMark.status).toBe(409);
+      expect(((await blockedMark.json()) as any).error).toBe('ATTENDANCE_FINALIZED_LOCKED');
+    }
+
+    const teacherRec = Array.from(mockStore.entries()).find(
+      ([k, v]) =>
+        k.startsWith('schools/sch_test/staff_attendance/') &&
+        v.recordType === 'staff_attendance' &&
+        v.payload?.date === '2026-10-14',
+    );
+    const patchLocked = await fetch(`${baseUrl}/sch_test/records/staff_attendance/${teacherRec![1].id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', 'x-test-email': 'admin@apex.edu' },
+      body: JSON.stringify({ payloadPatch: { status: 'absent' } }),
+    });
+    expect(patchLocked.status).toBe(409);
+  });
+
+  it('13–16. Super Admin Self-Approve & Direct Final Lock (No 2nd Admin), PIN Setup, Unlock Validation & Correction Cycle', async () => {
+    const { server, baseUrl } = await startSchoolTestServer();
+    servers.push(server);
+
+    // 13. Super Admin personally takes attendance & chooses Approve & Final Lock directly
+    const directLockRes = await fetch(`${baseUrl}/sch_test/attendance/mark`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-test-email': 'admin@apex.edu' },
+      body: JSON.stringify({
+        date: '2026-10-15',
+        mode: 'APPROVE_AND_LOCK',
+        entries: [
+          { staffId: 'emp_driver', status: 'present', inTime: '07:05', outTime: '15:05' },
+          { staffId: 'emp_teacher', status: 'present', inTime: '08:45', outTime: '15:30' },
+        ],
+      }),
+    });
+    expect(directLockRes.status).toBe(200);
+    expect(((await directLockRes.json()) as any).workflowState).toBe('LOCKED');
+
+    const wfDoc = mockStore.get('schools/sch_test/staff_attendance/wf_day_2026-10-15');
+    expect(wfDoc?.payload?.submissionType).toBe('SUPER_ADMIN_DIRECT');
+    expect(wfDoc?.payload?.createdBy).toBeTruthy();
+    expect(wfDoc?.payload?.submittedBy).toBeTruthy();
+    expect(wfDoc?.payload?.approvedBy).toBeTruthy();
+    expect(wfDoc?.payload?.lockedBy).toBeTruthy();
+
+    // 14. HR tries unlocking LOCKED day -> 403
+    const hrUnlock = await fetch(`${baseUrl}/sch_test/attendance/unlock`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-test-email': 'hr@apex.edu' },
+      body: JSON.stringify({ date: '2026-10-15', reason: 'Fix mistake', pin: '4321' }),
+    });
+    expect(hrUnlock.status).toBe(403);
+
+    // 15a. Unlock before PIN is configured -> 400 UNLOCK_PIN_NOT_CONFIGURED
+    const noPinConfiguredRes = await fetch(`${baseUrl}/sch_test/attendance/unlock`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-test-email': 'admin@apex.edu' },
+      body: JSON.stringify({ date: '2026-10-15', reason: 'Emergency correction', pin: '4321' }),
+    });
+    expect(noPinConfiguredRes.status).toBe(400);
+    expect(((await noPinConfiguredRes.json()) as any).error).toBe('UNLOCK_PIN_NOT_CONFIGURED');
+
+    // 16a. Super Admin sets Unlock PIN & verifies security-status
+    const setPinRes = await fetch(`${baseUrl}/sch_test/attendance/pin`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-test-email': 'admin@apex.edu' },
+      body: JSON.stringify({ pin: '8492' }),
+    });
+    expect(setPinRes.status).toBe(200);
+
+    const secStatusRes = await fetch(`${baseUrl}/sch_test/attendance/security-status`, {
+      headers: { 'x-test-email': 'admin@apex.edu' },
+    });
+    expect(secStatusRes.status).toBe(200);
+    expect(((await secStatusRes.json()) as any).pinConfigured).toBe(true);
+
+    // 15b. Missing reason -> 400; Wrong PIN -> 403
+    const missingReasonUnlock = await fetch(`${baseUrl}/sch_test/attendance/unlock`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-test-email': 'admin@apex.edu' },
+      body: JSON.stringify({ date: '2026-10-15', reason: 'ok', pin: '8492' }),
+    });
+    expect(missingReasonUnlock.status).toBe(400);
+
+    const wrongPinUnlock = await fetch(`${baseUrl}/sch_test/attendance/unlock`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-test-email': 'admin@apex.edu' },
+      body: JSON.stringify({ date: '2026-10-15', reason: 'Driver overtime correction', pin: '0000' }),
+    });
+    expect(wrongPinUnlock.status).toBe(403);
+    expect(((await wrongPinUnlock.json()) as any).error).toBe('INVALID_UNLOCK_PIN');
+
+    // 16b. Valid PIN + Reason unlocks to UNLOCKED_FOR_CORRECTION, saves snapshot, allows edit & re-lock
+    const validUnlock = await fetch(`${baseUrl}/sch_test/attendance/unlock`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-test-email': 'admin@apex.edu' },
+      body: JSON.stringify({ date: '2026-10-15', reason: 'Driver emergency duty extended till 17:00', pin: '8492' }),
+    });
+    expect(validUnlock.status).toBe(200);
+    const unlockJson: any = await validUnlock.json();
+    expect(unlockJson.workflowState).toBe('UNLOCKED_FOR_CORRECTION');
+
+    const editAfterUnlock = await fetch(`${baseUrl}/sch_test/attendance/mark`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-test-email': 'admin@apex.edu' },
+      body: JSON.stringify({
+        date: '2026-10-15',
+        mode: 'APPROVE_AND_LOCK',
+        entries: [{ staffId: 'emp_driver', status: 'present', inTime: '07:05', outTime: '17:00' }],
+      }),
+    });
+    expect(editAfterUnlock.status).toBe(200);
+    expect(((await editAfterUnlock.json()) as any).workflowState).toBe('LOCKED');
+
+    // 12-Report check: locked & pending_approvals reports work cleanly
+    const lockedRepRes = await fetch(`${baseUrl}/sch_test/attendance/reports?type=locked&month=2026-10`, {
+      headers: { 'x-test-email': 'admin@apex.edu' },
+    });
+    expect(lockedRepRes.status).toBe(200);
+    expect(((await lockedRepRes.json()) as any).rows.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it('17–18. Enforces Duplicate Attendance Prevention and Concurrent Double-Lock Protection', async () => {
+    const { server, baseUrl } = await startSchoolTestServer();
+    servers.push(server);
+
+    // 17a. Duplicate staffId inside same /attendance/mark batch -> 400 DUPLICATE_EMPLOYEE_ENTRY
+    const dupBatch = await fetch(`${baseUrl}/sch_test/attendance/mark`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-test-email': 'hr@apex.edu' },
+      body: JSON.stringify({
+        date: '2026-10-16',
+        mode: 'DRAFT',
+        entries: [
+          { staffId: 'emp_driver', status: 'present', inTime: '07:00', outTime: '15:00' },
+          { staffId: 'emp_driver', status: 'half_day', inTime: '07:00', outTime: '11:00' },
+        ],
+      }),
+    });
+    expect(dupBatch.status).toBe(400);
+    expect(((await dupBatch.json()) as any).error).toBe('DUPLICATE_EMPLOYEE_ENTRY');
+
+    // 17b. Single valid mark then duplicate POST /records/staff_attendance -> 409 DUPLICATE_ATTENDANCE_RECORD
+    const firstMark = await fetch(`${baseUrl}/sch_test/attendance/mark`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-test-email': 'hr@apex.edu' },
+      body: JSON.stringify({
+        date: '2026-10-16',
+        mode: 'DRAFT',
+        entries: [{ staffId: 'emp_driver', status: 'present', inTime: '07:00', outTime: '15:00' }],
+      }),
+    });
+    expect(firstMark.status).toBe(200);
+
+    const dupCrud = await fetch(`${baseUrl}/sch_test/records/staff_attendance`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-test-email': 'admin@apex.edu' },
+      body: JSON.stringify({
+        recordType: 'staff_attendance',
+        status: 'PRESENT',
+        payload: { staffId: 'emp_driver', date: '2026-10-16', status: 'present' },
+      }),
+    });
+    expect(dupCrud.status).toBe(409);
+    expect(((await dupCrud.json()) as any).error).toBe('DUPLICATE_ATTENDANCE_RECORD');
+
+    // 18. Concurrent double-lock on same day serialized via withDayLock -> one 200, second 409
+    const [lock1, lock2] = await Promise.all([
+      fetch(`${baseUrl}/sch_test/attendance/lock`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-test-email': 'admin@apex.edu' },
+        body: JSON.stringify({ date: '2026-10-16', selfApprove: true }),
+      }),
+      fetch(`${baseUrl}/sch_test/attendance/lock`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-test-email': 'admin@apex.edu' },
+        body: JSON.stringify({ date: '2026-10-16', selfApprove: true }),
+      }),
+    ]);
+    const statuses = [lock1.status, lock2.status].sort((a, b) => a - b);
+    expect(statuses).toEqual([200, 409]);
+  });
+
+  it('19–20. Enforces Payroll Duplicate Guard, Unlock Recomputation & Post-Paid Variance Flags, Immutable Audit Logs, and Multi-Tenant Isolation', async () => {
+    const { server, baseUrl } = await startSchoolTestServer();
+    servers.push(server);
+
+    // Seed salary structures & locked attendance day for 2026-10
+    mockStore.set('schools/sch_test/employee_salary_structures/sal_driver', {
+      id: 'sal_driver',
+      schoolId: 'sch_test',
+      recordType: 'employee_salary_structure',
+      status: 'ACTIVE',
+      payload: { staffId: 'emp_driver', basicSalary: 26000, allowances: [], deductions: [], overtimeHourlyRate: 200 },
+    });
+    mockStore.set('schools/sch_test/employee_salary_structures/sal_teacher', {
+      id: 'sal_teacher',
+      schoolId: 'sch_test',
+      recordType: 'employee_salary_structure',
+      status: 'ACTIVE',
+      payload: { staffId: 'emp_teacher', basicSalary: 52000, allowances: [], deductions: [], overtimeHourlyRate: 300 },
+    });
+
+    await fetch(`${baseUrl}/sch_test/attendance/pin`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-test-email': 'admin@apex.edu' },
+      body: JSON.stringify({ pin: '7744' }),
+    });
+    await fetch(`${baseUrl}/sch_test/attendance/mark`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-test-email': 'admin@apex.edu' },
+      body: JSON.stringify({
+        date: '2026-10-19',
+        mode: 'APPROVE_AND_LOCK',
+        entries: [
+          { staffId: 'emp_driver', status: 'absent' },
+          { staffId: 'emp_teacher', status: 'present', inTime: '08:45', outTime: '15:30' },
+        ],
+      }),
+    });
+
+    // 19a. Create payroll run & verify duplicate run for same month blocked (409 DUPLICATE_PAYROLL_RUN)
+    const runCreate = await fetch(`${baseUrl}/sch_test/records/salary_runs`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-test-email': 'admin@apex.edu' },
+      body: JSON.stringify({
+        recordType: 'salary_run',
+        customId: 'run_2026_10',
+        status: 'DRAFT',
+        payload: { monthLabel: '2026-10', totalNet: 75000, employeeCount: 2 },
+      }),
+    });
+    expect(runCreate.status).toBe(201);
+
+    const dupRunCreate = await fetch(`${baseUrl}/sch_test/records/salary_runs`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-test-email': 'admin@apex.edu' },
+      body: JSON.stringify({
+        recordType: 'salary_run',
+        status: 'DRAFT',
+        payload: { monthLabel: '2026-10', totalNet: 75000 },
+      }),
+    });
+    expect(dupRunCreate.status).toBe(409);
+    expect(((await dupRunCreate.json()) as any).error).toBe('DUPLICATE_PAYROLL_RUN');
+
+    // Seed one DRAFT payroll item (driver) & one PAID payroll item (teacher)
+    mockStore.set('schools/sch_test/payroll_items/pay_driver', {
+      id: 'pay_driver',
+      schoolId: 'sch_test',
+      recordType: 'payroll_item',
+      status: 'DRAFT',
+      payload: { runId: 'run_2026_10', monthLabel: '2026-10', staffId: 'emp_driver', workingDays: 26, netSalary: 25000 },
+    });
+    mockStore.set('schools/sch_test/payroll_items/pay_teacher', {
+      id: 'pay_teacher',
+      schoolId: 'sch_test',
+      recordType: 'payroll_item',
+      status: 'PAID',
+      payload: { runId: 'run_2026_10', monthLabel: '2026-10', staffId: 'emp_teacher', workingDays: 26, netSalary: 52000 },
+    });
+
+    // 19b. Unlocking LOCKED day flags salary_runs & payroll_items without mutating netSalary
+    const unlockPayrollRes = await fetch(`${baseUrl}/sch_test/attendance/unlock`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-test-email': 'admin@apex.edu' },
+      body: JSON.stringify({ date: '2026-10-19', reason: 'Correction to attendance before finalize', pin: '7744' }),
+    });
+    expect(unlockPayrollRes.status).toBe(200);
+    expect(((await unlockPayrollRes.json()) as any).payrollAffected).toBe(true);
+    expect(mockStore.get('schools/sch_test/salary_runs/run_2026_10')?.payload?.attendanceUnlockedRecomputeRequired).toBe(true);
+    expect(mockStore.get('schools/sch_test/payroll_items/pay_driver')?.payload?.netSalary).toBe(25000);
+
+    // Fix attendance (mark driver present, teacher absent on 2026-10-19) & run controlled recalculation
+    await fetch(`${baseUrl}/sch_test/attendance/mark`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-test-email': 'admin@apex.edu' },
+      body: JSON.stringify({
+        date: '2026-10-19',
+        mode: 'APPROVE_AND_LOCK',
+        entries: [
+          { staffId: 'emp_driver', status: 'present', inTime: '08:30', outTime: '15:30' },
+          { staffId: 'emp_teacher', status: 'absent' },
+        ],
+      }),
+    });
+
+    const recalcRes = await fetch(`${baseUrl}/sch_test/payroll/recalculate-unlocked`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-test-email': 'admin@apex.edu' },
+      body: JSON.stringify({ monthLabel: '2026-10', reason: 'Recomputed after 2026-10-19 correction' }),
+    });
+    expect(recalcRes.status).toBe(200);
+    const recalcJson: any = await recalcRes.json();
+    expect(recalcJson.updatedItemsCount).toBe(1);
+    expect(recalcJson.paidVarianceFlaggedCount).toBe(1);
+    // DRAFT item updated to full 26000; PAID item preserved at 52000 with variance flagged!
+    expect(mockStore.get('schools/sch_test/payroll_items/pay_driver')?.payload?.netSalary).toBe(26000);
+    const paidItemAfter = mockStore.get('schools/sch_test/payroll_items/pay_teacher');
+    expect(paidItemAfter?.payload?.netSalary).toBe(52000);
+    expect(paidItemAfter?.payload?.postPaidVarianceReviewRequired).toBe(true);
+
+    // 20a. Audit logs & Snapshots are immutable (403 on PATCH & DELETE) + attendance_security protected
+    const auditLogEntry = Array.from(mockStore.entries()).find(([k]) =>
+      k.startsWith('schools/sch_test/attendance_audit_logs/'),
+    );
+    expect(auditLogEntry).toBeDefined();
+    const auditPatch = await fetch(`${baseUrl}/sch_test/records/attendance_audit_logs/${auditLogEntry![1].id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', 'x-test-email': 'admin@apex.edu' },
+      body: JSON.stringify({ payloadPatch: { reason: 'Tampered' } }),
+    });
+    expect(auditPatch.status).toBe(403);
+
+    const auditDelete = await fetch(`${baseUrl}/sch_test/records/attendance_audit_logs/${auditLogEntry![1].id}`, {
+      method: 'DELETE',
+      headers: { 'x-test-email': 'admin@apex.edu' },
+    });
+    expect(auditDelete.status).toBe(403);
+
+    const secTamper = await fetch(`${baseUrl}/sch_test/records/school_settings/attendance_security`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', 'x-test-email': 'admin@apex.edu' },
+      body: JSON.stringify({ payloadPatch: { pinHash: 'fake' } }),
+    });
+    expect(secTamper.status).toBe(403);
+
+    // 20b. Cross-school multi-tenant isolation enforced (403)
     const crossRes = await fetch(`${baseUrl}/sch_test/attendance/mark`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-test-email': 'admin@apex.edu' },
       body: JSON.stringify({
         schoolId: 'other_school',
-        date: '2026-10-13',
+        date: '2026-10-19',
         mode: 'DRAFT',
         entries: [{ staffId: 'emp_teacher', status: 'present' }],
       }),
