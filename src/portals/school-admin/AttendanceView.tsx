@@ -7,10 +7,8 @@ import {
   ChevronRight,
   Download,
   FileText,
-  LogIn,
-  LogOut,
-  RotateCcw,
   Save,
+  RotateCcw,
   Search,
   UserCheck,
   Users,
@@ -24,14 +22,15 @@ import {
   updateSchoolRecord,
 } from '../../lib/erpDb';
 import { getClassSortOrder, normalizeGradeKey } from '../../lib/academicCatalog';
+import { formatDateIN } from '../../lib/dateFormat';
 import { downloadCsv, generateAttendanceRegisterPdf } from '../../lib/exports';
 import {
   DEFAULT_ATTENDANCE_POLICY,
   isAttendanceMetaRecord,
 } from '../../lib/attendanceEngine';
 import { useSchoolModules } from '../../lib/ModuleAccessContext';
-import { hasModulePermission, isHrRoleSession, PortalSession, SchoolEntityDoc } from '../../lib/types';
-import { ConfirmDialog, SearchableSelect, StatusBadge } from '../../components/UiPrimitives';
+import { AttachmentItem, hasModulePermission, isHrRoleSession, PortalSession, SchoolEntityDoc } from '../../lib/types';
+import { ConfirmDialog, IndianDateInput, KebabActionMenu, Modal, SearchableSelect, StatusBadge } from '../../components/UiPrimitives';
 
 type AttendanceStatus = 'present' | 'absent' | 'late' | 'half_day' | 'leave';
 type DraftAttendanceStatus = AttendanceStatus | 'not_marked';
@@ -101,28 +100,39 @@ export function AttendanceView({
   notify,
   restrictedClassIds,
   staffAttendanceOnly = false,
+  studentAttendanceOnly = false,
 }: {
   session: PortalSession;
   authUser: User;
   notify: (msg: string, type?: 'success' | 'error') => void;
   restrictedClassIds?: string[];
   staffAttendanceOnly?: boolean;
+  studentAttendanceOnly?: boolean;
 }) {
-  const isSchoolAdmin = session.roleKey === 'school_admin' || session.permissions.includes('*');
+  const { isSubcollectionEnabled, isModuleEnabled, enabledModules, hasAccess, actorPermissions } = useSchoolModules();
+  const isSchoolAdmin = session.roleKey === 'school_admin' || session.permissions.includes('*') || actorPermissions.includes('*');
   const isHrRole = isHrRoleSession(session);
   const isTeacherActor =
-    !isSchoolAdmin &&
-    !isHrRole &&
-    (session.roleKey === 'teacher' || String(session.roleName || '').toLowerCase().includes('teacher'));
-  const effectiveStaffOnly = staffAttendanceOnly || isHrRole;
-  const canMarkStudentAttendance = isTeacherActor && !effectiveStaffOnly;
-  const canManageStaffAttendance =
+    session.roleKey === 'teacher' || String(session.roleName || '').toLowerCase().includes('teacher');
+  const effectiveStaffOnly = staffAttendanceOnly || (!studentAttendanceOnly && isHrRole);
+  const hasStudentWriteAccess =
     isSchoolAdmin ||
-    isHrRole ||
     session.roleKey === 'principal' ||
-    hasModulePermission(session, 'leave_hr', 'approve');
+    hasAccess('attendance', 'create') ||
+    hasAccess('attendance', 'edit') ||
+    (isModuleEnabled('attendance') && actorPermissions.includes('attendance.mark')) ||
+    isTeacherActor;
+  const canMarkStudentAttendance = !effectiveStaffOnly && hasStudentWriteAccess && (!isHrRole || isSchoolAdmin);
+  const canManageStaffAttendance =
+    !studentAttendanceOnly &&
+    (isSchoolAdmin ||
+      isHrRole ||
+      session.roleKey === 'principal' ||
+      hasModulePermission(session, 'leave_hr', 'approve'));
 
-  const [mode, setMode] = useState<'students' | 'staff'>(effectiveStaffOnly ? 'staff' : 'students');
+  const [mode, setMode] = useState<'students' | 'staff'>(
+    studentAttendanceOnly ? 'students' : effectiveStaffOnly ? 'staff' : 'students',
+  );
   const [staffRoleFilter, setStaffRoleFilter] = useState<'all' | 'teachers' | 'non_teaching'>('all');
   const [classes, setClasses] = useState<Array<SchoolEntityDoc<any>>>([]);
   const [students, setStudents] = useState<Array<SchoolEntityDoc<any>>>([]);
@@ -142,6 +152,7 @@ export function AttendanceView({
   const [baselineDraft, setBaselineDraft] = useState<Record<string, RosterDraftEntry>>({});
   const [draft, setDraft] = useState<Record<string, RosterDraftEntry>>({});
   const [selectedIds, setSelectedIds] = useState<Record<string, boolean>>({});
+  const [detailPerson, setDetailPerson] = useState<SchoolEntityDoc<any> | null>(null);
   const [pendingBulkConfirm, setPendingBulkConfirm] = useState<{
     status: AttendanceStatus;
     onlySelected: boolean;
@@ -149,27 +160,27 @@ export function AttendanceView({
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
-    if (effectiveStaffOnly) {
+    if (studentAttendanceOnly) {
+      setMode('students');
+    } else if (effectiveStaffOnly) {
       setMode('staff');
     } else if (!canManageStaffAttendance) {
       setMode('students');
     }
-  }, [effectiveStaffOnly, canManageStaffAttendance]);
-
-  const { isSubcollectionEnabled, enabledModules } = useSchoolModules();
+  }, [studentAttendanceOnly, effectiveStaffOnly, canManageStaffAttendance]);
 
   async function loadAll() {
     try {
       const [cls, st, sf, subs, att, sAtt, ot] = await Promise.all([
         isSubcollectionEnabled('classes') ? listSchoolSubcollection(session.schoolId, 'classes', authUser).catch(() => []) : Promise.resolve([]),
         isSubcollectionEnabled('students') ? listSchoolSubcollection(session.schoolId, 'students', authUser).catch(() => []) : Promise.resolve([]),
-        isSubcollectionEnabled('staff') ? listSchoolSubcollection(session.schoolId, 'staff', authUser).catch(() => []) : Promise.resolve([]),
+        !studentAttendanceOnly && isSubcollectionEnabled('staff') ? listSchoolSubcollection(session.schoolId, 'staff', authUser).catch(() => []) : Promise.resolve([]),
         isSubcollectionEnabled('substitutions') ? listSchoolSubcollection(session.schoolId, 'substitutions', authUser).catch(() => []) : Promise.resolve([]),
         isSubcollectionEnabled('attendance') ? listSchoolSubcollection(session.schoolId, 'attendance', authUser).catch(() => []) : Promise.resolve([]),
-        canManageStaffAttendance && isSubcollectionEnabled('staff_attendance')
+        !studentAttendanceOnly && canManageStaffAttendance && isSubcollectionEnabled('staff_attendance')
           ? listSchoolSubcollection(session.schoolId, 'staff_attendance', authUser).catch(() => [])
           : Promise.resolve([]),
-        canManageStaffAttendance && isSubcollectionEnabled('overtime_entries')
+        !studentAttendanceOnly && canManageStaffAttendance && isSubcollectionEnabled('overtime_entries')
           ? listSchoolSubcollection(session.schoolId, 'overtime_entries', authUser).catch(() => [])
           : Promise.resolve([]),
       ]);
@@ -467,7 +478,7 @@ export function AttendanceView({
   async function saveAttendance() {
     if (mode === 'students' && !canMarkStudentAttendance) {
       notify(
-        'Student attendance can only be marked by the Assigned Class Teacher (or active substitute cover).',
+        'You do not have permission to mark student attendance.',
         'error',
       );
       return;
@@ -546,7 +557,7 @@ export function AttendanceView({
               schoolName: session.schoolName,
               userEmail: person.payload.guardianEmail,
               title: `Attendance Alert: ${person.payload?.name}`,
-              body: `${person.payload?.name} was marked ABSENT on ${selectedDate} (${classLabel}). ${entry.remarks ? 'Note: ' + entry.remarks : ''}`,
+              body: `${person.payload?.name} was marked ABSENT on ${formatDateIN(selectedDate)} (${classLabel}). ${entry.remarks ? 'Note: ' + entry.remarks : ''}`,
               category: 'ATTENDANCE_ALERT',
               accessEmails: [person.payload.guardianEmail, session.authEmail],
             });
@@ -636,7 +647,7 @@ export function AttendanceView({
         }
       }
       await loadAll();
-      notify(`${mode === 'students' ? 'Student' : 'Staff'} attendance saved for ${selectedDate} (${rows.length} record(s)).`);
+      notify(`${mode === 'students' ? 'Student' : 'Staff'} attendance saved for ${formatDateIN(selectedDate)} (${rows.length} record(s)).`);
     } catch (err: any) {
       notify(err?.message || 'Unable to save attendance.', 'error');
     } finally {
@@ -644,18 +655,80 @@ export function AttendanceView({
     }
   }
 
+  const prevDateIso = useMemo(() => {
+    const dt = new Date(`${selectedDate}T00:00:00Z`);
+    if (Number.isNaN(dt.getTime())) return '';
+    dt.setUTCDate(dt.getUTCDate() - 1);
+    return dt.toISOString().slice(0, 10);
+  }, [selectedDate]);
+
   const stats = useMemo(() => {
     const scope = searchFilteredRows.map((r) => draft[r.id]?.status || 'not_marked');
+    const total = scope.length;
+    const pct = (n: number) => (total > 0 ? Math.round((n / total) * 100) : 0);
+    const present = scope.filter((s) => s === 'present').length;
+    const absent = scope.filter((s) => s === 'absent').length;
+    const late = scope.filter((s) => s === 'late').length;
+    const halfDay = scope.filter((s) => s === 'half_day').length;
+    const leave = scope.filter((s) => s === 'leave').length;
+    const notMarked = scope.filter((s) => s === 'not_marked').length;
+
+    let prevPresent = 0;
+    let prevAbsent = 0;
+    let prevLate = 0;
+    let prevHalfDay = 0;
+    let prevLeave = 0;
+    let hasPrev = false;
+
+    if (prevDateIso) {
+      const docs = mode === 'students' ? attendanceDocs : staffAttendanceDocs;
+      const idField = mode === 'students' ? 'studentId' : 'staffId';
+      const idSet = new Set(searchFilteredRows.map((r) => r.id));
+      for (const rec of docs) {
+        if (rec.payload?.date !== prevDateIso) continue;
+        if (!idSet.has(rec.payload?.[idField])) continue;
+        hasPrev = true;
+        const st = String(rec.payload?.status || '').toLowerCase();
+        if (st === 'present') prevPresent += 1;
+        else if (st === 'absent') prevAbsent += 1;
+        else if (st === 'late') prevLate += 1;
+        else if (st === 'half_day') prevHalfDay += 1;
+        else if (st === 'leave' || st === 'paid_leave' || st === 'unpaid_leave') prevLeave += 1;
+      }
+    }
+
     return {
-      total: scope.length,
-      present: scope.filter((s) => s === 'present').length,
-      absent: scope.filter((s) => s === 'absent').length,
-      late: scope.filter((s) => s === 'late').length,
-      halfDay: scope.filter((s) => s === 'half_day').length,
-      leave: scope.filter((s) => s === 'leave').length,
-      notMarked: scope.filter((s) => s === 'not_marked').length,
+      total,
+      present,
+      absent,
+      late,
+      halfDay,
+      leave,
+      notMarked,
+      presentPct: pct(present),
+      absentPct: pct(absent),
+      latePct: pct(late),
+      halfDayPct: pct(halfDay),
+      leavePct: pct(leave),
+      notMarkedPct: pct(notMarked),
+      presentDelta: hasPrev ? present - prevPresent : null,
+      absentDelta: hasPrev ? absent - prevAbsent : null,
+      lateDelta: hasPrev ? late - prevLate : null,
+      halfDayDelta: hasPrev ? halfDay - prevHalfDay : null,
+      leaveDelta: hasPrev ? leave - prevLeave : null,
     };
-  }, [searchFilteredRows, draft]);
+  }, [searchFilteredRows, draft, prevDateIso, mode, attendanceDocs, staffAttendanceDocs]);
+
+  function renderDeltaText(delta: number | null, invertGood = false) {
+    if (delta === null) return <span className="text-[10px] text-slate-400">No prev day log</span>;
+    if (delta === 0) return <span className="text-[10px] text-slate-400 tabular-nums">Same as prev day</span>;
+    const good = invertGood ? delta < 0 : delta > 0;
+    return (
+      <span className={`text-[10px] font-semibold tabular-nums ${good ? 'text-emerald-300' : 'text-amber-300'}`}>
+        {delta > 0 ? `+${delta}` : delta} vs prev day
+      </span>
+    );
+  }
 
   const classLabel =
     mode === 'staff'
@@ -727,35 +800,49 @@ export function AttendanceView({
       {/* Top Toolbar */}
       <div className="erp-glass rounded-2xl p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div className="flex flex-wrap items-center gap-2">
-          {!effectiveStaffOnly && (
-            <button
-              type="button"
-              onClick={() => setMode('students')}
-              className={`px-3.5 py-2 rounded-xl text-xs font-semibold transition whitespace-nowrap ${
-                mode === 'students'
-                  ? 'bg-gradient-to-r from-[#0ba7ff] to-[#6d45f5] text-white'
-                  : 'border border-[#284f86] bg-[#081530] text-slate-300'
-              }`}
-            >
-              Student Attendance
-            </button>
-          )}
-          {(canManageStaffAttendance || effectiveStaffOnly) && (
-            <button
-              type="button"
-              onClick={() => setMode('staff')}
-              className={`px-3.5 py-2 rounded-xl text-xs font-semibold transition whitespace-nowrap ${
-                mode === 'staff'
-                  ? 'bg-gradient-to-r from-[#0ba7ff] to-[#6d45f5] text-white'
-                  : 'border border-[#284f86] bg-[#081530] text-slate-300'
-              }`}
-            >
-              {effectiveStaffOnly ? 'Teachers & Staff Attendance (HR)' : 'Teachers & Staff Attendance'}
-            </button>
+          {studentAttendanceOnly ? (
+            <div className="flex items-center gap-2">
+              <div className="w-8 h-8 rounded-xl bg-sky-500/15 border border-sky-400/35 flex items-center justify-center shrink-0">
+                <UserCheck className="w-4 h-4 text-sky-400" />
+              </div>
+              <div>
+                <h2 className="text-sm font-bold text-white leading-tight">Student Daily Attendance</h2>
+                <p className="text-[11px] text-slate-400">Mark class-wise student attendance for any date</p>
+              </div>
+            </div>
+          ) : (
+            <>
+              {!effectiveStaffOnly && (
+                <button
+                  type="button"
+                  onClick={() => setMode('students')}
+                  className={`px-3.5 py-2 rounded-xl text-xs font-semibold transition whitespace-nowrap ${
+                    mode === 'students'
+                      ? 'bg-gradient-to-r from-[#0ba7ff] to-[#6d45f5] text-white'
+                      : 'border border-[#284f86] bg-[#081530] text-slate-300'
+                  }`}
+                >
+                  Student Attendance
+                </button>
+              )}
+              {(canManageStaffAttendance || effectiveStaffOnly) && (
+                <button
+                  type="button"
+                  onClick={() => setMode('staff')}
+                  className={`px-3.5 py-2 rounded-xl text-xs font-semibold transition whitespace-nowrap ${
+                    mode === 'staff'
+                      ? 'bg-gradient-to-r from-[#0ba7ff] to-[#6d45f5] text-white'
+                      : 'border border-[#284f86] bg-[#081530] text-slate-300'
+                  }`}
+                >
+                  {effectiveStaffOnly ? 'Teachers & Staff Attendance (HR)' : 'Teachers & Staff Attendance'}
+                </button>
+              )}
+            </>
           )}
           {mode === 'students' && session.roleKey === 'teacher' && (
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-cyan-500/15 border border-cyan-400/35 text-cyan-200 text-[11px] font-semibold">
-              Assigned Class Teacher Only
+            <span className="text-[11px] font-semibold text-cyan-300">
+              Assigned Class Teacher
             </span>
           )}
           {mode === 'staff' && (
@@ -775,7 +862,7 @@ export function AttendanceView({
             </div>
           )}
           {mode === 'students' && isViewingSubClass && (
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-500/15 border border-amber-400/40 text-amber-200 text-[11px] font-semibold">
+            <span className="inline-flex items-center gap-1 text-amber-300 text-[11px] font-semibold">
               <UserCheck className="w-3.5 h-3.5" /> Substitute Cover Assigned
             </span>
           )}
@@ -799,21 +886,31 @@ export function AttendanceView({
           )}
           <div className="flex items-center gap-2 w-full sm:w-auto">
             <Calendar className="w-4 h-4 text-cyan-400 shrink-0" />
-            <input
-              type="date"
+            <IndianDateInput
               value={selectedDate}
-              onChange={(e) => setSelectedDate(e.target.value)}
-              className="erp-input w-full sm:!w-auto font-semibold text-xs"
-              aria-label="Attendance date"
+              onChange={setSelectedDate}
+              className="w-full sm:!w-[175px] font-semibold text-xs"
+              ariaLabel="Attendance date"
             />
           </div>
+          {isEditable && (
+            <button
+              type="button"
+              disabled={saving || !activeRows.length}
+              onClick={saveAttendance}
+              className="min-h-[38px] px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold inline-flex items-center gap-1.5 transition shadow-sm disabled:opacity-45 whitespace-nowrap cursor-pointer"
+            >
+              <Save className="w-3.5 h-3.5" />
+              {saving ? 'Saving…' : 'Save Attendance'}
+            </button>
+          )}
           <button
             type="button"
             onClick={() =>
               generateAttendanceRegisterPdf({
                 schoolName: session.schoolName,
                 className: classLabel,
-                date: selectedDate,
+                date: formatDateIN(selectedDate),
                 rows: activeRows.map((p) => ({
                   rollNo: p.payload?.rollNo || p.payload?.admissionNo || p.payload?.employeeCode || '—',
                   studentName: p.payload?.name,
@@ -835,7 +932,7 @@ export function AttendanceView({
                 activeRows.map((p) => [
                   p.payload?.rollNo || p.payload?.admissionNo || p.payload?.employeeCode || p.id,
                   p.payload?.name,
-                  selectedDate,
+                  formatDateIN(selectedDate),
                   draft[p.id]?.status || 'not_marked',
                   draft[p.id]?.remarks || '',
                 ]),
@@ -850,13 +947,13 @@ export function AttendanceView({
 
       {effectiveStaffOnly && (
         <div className="rounded-xl border border-violet-500/35 bg-violet-950/35 px-4 py-2.5 text-xs text-violet-100">
-          <b>HR Teachers &amp; Staff Attendance Mode:</b> Mark daily Present, Half-Day, Absent, Late, Leave, Check-In/Out &amp; Overtime hours for teachers &amp; staff. Student attendance is restricted to each class&apos;s assigned Teacher.
+          <b>HR Teachers &amp; Staff Attendance Mode:</b> Mark daily Present, Half-Day, Absent, Late, Leave, Check-In/Out &amp; Overtime hours for teachers &amp; staff.
         </div>
       )}
 
       {mode === 'students' && !canMarkStudentAttendance && (
         <div className="rounded-xl border border-amber-500/45 bg-amber-950/40 px-4 py-3 text-xs text-amber-100">
-          <b>View-Only Student Attendance Monitor:</b> Student roll-call can only be marked or modified by each class&apos;s assigned Class Teacher (or active substitute cover for that date). School Admins, HR Managers, and non-teaching staff cannot mark student attendance.
+          <b>View-Only Student Attendance:</b> Your role currently has view-only access for student attendance. Grant Student Attendance mark/edit permission in Roles &amp; Permissions to mark roll call.
         </div>
       )}
 
@@ -884,6 +981,114 @@ export function AttendanceView({
           </span>
         </div>
       )}
+
+      {/* 7 Real-Time KPI Summary Cards (Unified with Employee Attendance) */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-7 gap-2.5">
+        <button
+          type="button"
+          onClick={() => setStatusFilter('all')}
+          className={`erp-glass rounded-xl p-3 text-left transition hover:border-cyan-400/50 cursor-pointer ${
+            statusFilter === 'all' ? 'ring-1 ring-cyan-400/60' : ''
+          }`}
+        >
+          <span className="text-[11px] text-slate-400 block truncate">Total {nounLabel}</span>
+          <div className="flex items-baseline justify-between gap-1 mt-0.5">
+            <p className="text-xl font-bold text-white tabular-nums">{stats.total}</p>
+            <span className="text-[10px] font-semibold text-cyan-300 tabular-nums">100%</span>
+          </div>
+          <span className="text-[10px] text-slate-400 truncate block">{classLabel}</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setStatusFilter(statusFilter === 'present' ? 'all' : 'present')}
+          className={`erp-glass-emerald rounded-xl p-3 text-left transition hover:border-emerald-400/60 cursor-pointer ${
+            statusFilter === 'present' ? 'ring-1 ring-emerald-400/70' : ''
+          }`}
+        >
+          <span className="text-[11px] text-emerald-300 block truncate">Present Today</span>
+          <div className="flex items-baseline justify-between gap-1 mt-0.5">
+            <p className="text-xl font-bold text-white tabular-nums">{stats.present}</p>
+            <span className="text-[10px] font-semibold text-emerald-300 tabular-nums">{stats.presentPct}%</span>
+          </div>
+          {renderDeltaText(stats.presentDelta)}
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setStatusFilter(statusFilter === 'absent' ? 'all' : 'absent')}
+          className={`erp-glass-rose rounded-xl p-3 text-left transition hover:border-rose-400/60 cursor-pointer ${
+            statusFilter === 'absent' ? 'ring-1 ring-rose-400/70' : ''
+          }`}
+        >
+          <span className="text-[11px] text-rose-300 block truncate">Absent Today</span>
+          <div className="flex items-baseline justify-between gap-1 mt-0.5">
+            <p className="text-xl font-bold text-white tabular-nums">{stats.absent}</p>
+            <span className="text-[10px] font-semibold text-rose-300 tabular-nums">{stats.absentPct}%</span>
+          </div>
+          {renderDeltaText(stats.absentDelta, true)}
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setStatusFilter(statusFilter === 'late' ? 'all' : 'late')}
+          className={`erp-glass-amber rounded-xl p-3 text-left transition hover:border-amber-400/60 cursor-pointer ${
+            statusFilter === 'late' ? 'ring-1 ring-amber-400/70' : ''
+          }`}
+        >
+          <span className="text-[11px] text-amber-200 block truncate">Late Arrivals</span>
+          <div className="flex items-baseline justify-between gap-1 mt-0.5">
+            <p className="text-xl font-bold text-white tabular-nums">{stats.late}</p>
+            <span className="text-[10px] font-semibold text-amber-300 tabular-nums">{stats.latePct}%</span>
+          </div>
+          {renderDeltaText(stats.lateDelta, true)}
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setStatusFilter(statusFilter === 'half_day' ? 'all' : 'half_day')}
+          className={`erp-glass-amber rounded-xl p-3 text-left transition hover:border-amber-400/60 cursor-pointer ${
+            statusFilter === 'half_day' ? 'ring-1 ring-amber-400/70' : ''
+          }`}
+        >
+          <span className="text-[11px] text-amber-300 block truncate">Half Day</span>
+          <div className="flex items-baseline justify-between gap-1 mt-0.5">
+            <p className="text-xl font-bold text-white tabular-nums">{stats.halfDay}</p>
+            <span className="text-[10px] font-semibold text-amber-300 tabular-nums">{stats.halfDayPct}%</span>
+          </div>
+          {renderDeltaText(stats.halfDayDelta, true)}
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setStatusFilter(statusFilter === 'leave' ? 'all' : 'leave')}
+          className={`erp-glass-violet rounded-xl p-3 text-left transition hover:border-violet-400/60 cursor-pointer ${
+            statusFilter === 'leave' ? 'ring-1 ring-violet-400/70' : ''
+          }`}
+        >
+          <span className="text-[11px] text-violet-300 block truncate">On Leave</span>
+          <div className="flex items-baseline justify-between gap-1 mt-0.5">
+            <p className="text-xl font-bold text-white tabular-nums">{stats.leave}</p>
+            <span className="text-[10px] font-semibold text-violet-300 tabular-nums">{stats.leavePct}%</span>
+          </div>
+          {renderDeltaText(stats.leaveDelta, true)}
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setStatusFilter(statusFilter === 'not_marked' ? 'all' : 'not_marked')}
+          className={`erp-glass-cyan rounded-xl p-3 text-left transition hover:border-cyan-400/60 cursor-pointer ${
+            statusFilter === 'not_marked' ? 'ring-1 ring-cyan-400/70' : ''
+          }`}
+        >
+          <span className="text-[11px] text-cyan-300 block truncate">Not Marked</span>
+          <div className="flex items-baseline justify-between gap-1 mt-0.5">
+            <p className="text-xl font-bold text-white tabular-nums">{stats.notMarked}</p>
+            <span className="text-[10px] font-semibold text-cyan-300 tabular-nums">{stats.notMarkedPct}%</span>
+          </div>
+          <span className="text-[10px] text-slate-400">Pending input</span>
+        </button>
+      </div>
 
       {/* Search Bar + Quick Attendance Card */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5">
@@ -997,15 +1202,20 @@ export function AttendanceView({
         )}
       </div>
 
-      {/* Attendance List Card (Screenshot 1) */}
+      {/* Attendance List Card */}
       <div className="erp-glass rounded-2xl p-4 sm:p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-base font-bold text-white">
-            {mode === 'students' ? 'Student Attendance List' : 'Teachers & Staff Attendance List'}
-          </h3>
-          <span className="px-3 py-1 rounded-full bg-cyan-500/15 border border-cyan-400/35 text-cyan-200 text-xs font-bold tabular-nums">
-            {activeRows.length} {nounLabel}
-          </span>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h3 className="text-base font-bold text-white">
+              {mode === 'students' ? 'Student Attendance List' : 'Teachers & Staff Attendance List'}
+            </h3>
+            <span className="px-3 py-1 rounded-full bg-cyan-500/15 border border-cyan-400/35 text-cyan-200 text-xs font-bold tabular-nums">
+              {activeRows.length} {nounLabel}
+            </span>
+          </div>
+          <p className="text-[11px] text-slate-400">
+            Date: <span className="font-semibold text-slate-200 tabular-nums">{formatDateIN(selectedDate)}</span> · Click any row to view full profile details
+          </p>
         </div>
 
         {/* Status Filter Chips Row */}
@@ -1015,7 +1225,7 @@ export function AttendanceView({
             onClick={() => setStatusFilter('all')}
             className={`px-3 py-1.5 rounded-full text-xs font-semibold border transition whitespace-nowrap cursor-pointer ${
               statusFilter === 'all'
-                ? 'bg-cyan-500 text-slate-950 border-cyan-300 shadow-sm'
+                ? 'bg-cyan-600 text-white border-cyan-500 shadow-sm'
                 : 'border-[#274b80] bg-[#081530] text-slate-300 hover:border-cyan-400'
             }`}
           >
@@ -1064,228 +1274,235 @@ export function AttendanceView({
           </div>
         ) : (
           <>
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
-              {pagedRows.map((person) => {
-                const p = person.payload || {};
-                const cur = draft[person.id] || {
-                  status: 'not_marked' as DraftAttendanceStatus,
-                  inTime: '',
-                  outTime: '',
-                  remarks: '',
-                  overtimeHours: '0',
-                };
-                const checked = Boolean(selectedIds[person.id]);
-                const identifier =
-                  mode === 'students'
-                    ? p.rollNo || p.admissionNo || 'ROLL'
-                    : p.employeeCode || 'STAFF';
-                const subtitle =
-                  mode === 'students'
-                    ? `${p.className || classLabel}${p.guardianName ? ` · Guardian: ${p.guardianName}` : ''}`
-                    : `${p.departmentName || 'General'} · ${p.designation || p.roleKey || 'Staff'}`;
-
-                const quickStatuses: Array<{ value: AttendanceStatus; label: string }> = [
-                  { value: 'present', label: 'Present' },
-                  { value: 'absent', label: 'Absent' },
-                  { value: 'half_day', label: 'Half Day' },
-                  { value: 'leave', label: 'Leave' },
-                  { value: 'late', label: 'Late' },
-                ];
-
-                const staffTimeEnabled = mode === 'staff' && (cur.status === 'present' || cur.status === 'half_day' || cur.status === 'late');
-
-                return (
-                  <div
-                    key={person.id}
-                    className={`rounded-2xl border p-4 space-y-3 transition ${
-                      checked
-                        ? 'border-cyan-400/75 bg-cyan-500/10'
-                        : 'border-[#1f3e70] bg-[#081530]/90'
-                    }`}
-                  >
-                    {/* Card Header */}
-                    <div className="flex items-start justify-between gap-2.5">
-                      <div className="flex items-start gap-2.5 min-w-0">
-                        {isEditable && (
+            <div className="overflow-x-auto rounded-xl border border-[#1c396b]">
+              <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="border-b border-[#1c396b] bg-[#081530] text-[11px] uppercase tracking-wider text-slate-400">
+                      {isEditable && (
+                        <th className="py-3 pl-3 pr-2 w-9" data-no-row-click="true">
                           <input
                             type="checkbox"
-                            checked={checked}
-                            onChange={() => setSelectedIds((prev) => ({ ...prev, [person.id]: !prev[person.id] }))}
-                            aria-label={`Select ${p.name}`}
-                            className="w-4 h-4 mt-1 accent-cyan-400 shrink-0 cursor-pointer"
+                            checked={allSelected}
+                            onChange={toggleSelectAll}
+                            aria-label="Select all visible rows"
+                            className="w-4 h-4 accent-cyan-400 cursor-pointer"
                           />
-                        )}
-                        <div className="min-w-0">
-                          <p className="text-sm font-bold text-white truncate">
-                            {identifier} – {p.name || 'Unnamed'}
-                          </p>
-                          <p className="text-xs text-slate-400 truncate mt-0.5">{subtitle}</p>
-                        </div>
-                      </div>
-                      <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold shrink-0 whitespace-nowrap ${statusPillClasses(cur.status)}`}>
-                        {formatStatusLabel(cur.status)}
-                      </span>
-                    </div>
-
-                    {/* Check In & Check Out pills for Staff / Teachers */}
-                    {mode === 'staff' && (
-                      <div className="grid grid-cols-2 gap-2.5">
-                        <div>
-                          <div className="flex items-center justify-between text-[11px] text-slate-400 mb-1">
-                            <span>Check In</span>
-                            <span className="tabular-nums font-medium text-cyan-300">
-                              {staffTimeEnabled ? formatTime12h(cur.inTime) : '--:--'}
-                            </span>
-                          </div>
-                          <div className="flex items-center gap-1 rounded-full border border-[#284f86] bg-[#0a1a3a] px-3 h-10">
-                            <input
-                              type="time"
-                              disabled={!staffTimeEnabled || !isEditable}
-                              value={staffTimeEnabled ? cur.inTime : ''}
-                              onChange={(e) =>
-                                setDraft((prev) => ({
-                                  ...prev,
-                                  [person.id]: { ...cur, inTime: e.target.value },
-                                }))
-                              }
-                              aria-label={`Check In for ${p.name}`}
-                              className="bg-transparent text-xs text-white w-full focus:outline-none disabled:opacity-40"
-                            />
-                            {isEditable && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  const now = getCurrentHhMm();
-                                  setDraft((prev) => ({
-                                    ...prev,
-                                    [person.id]: {
-                                      ...cur,
-                                      status: cur.status === 'absent' || cur.status === 'leave' || cur.status === 'not_marked' ? 'present' : cur.status,
-                                      inTime: now,
-                                    },
-                                  }));
-                                }}
-                                title="Set Check In to now"
-                                className="text-cyan-300 shrink-0"
-                              >
-                                <LogIn className="w-3.5 h-3.5" />
-                              </button>
-                            )}
-                          </div>
-                        </div>
-                        <div>
-                          <div className="flex items-center justify-between text-[11px] text-slate-400 mb-1">
-                            <span>Check Out</span>
-                            <span className="tabular-nums font-medium text-emerald-300">
-                              {staffTimeEnabled ? formatTime12h(cur.outTime) : '--:--'}
-                            </span>
-                          </div>
-                          <div className="flex items-center gap-1 rounded-full border border-[#284f86] bg-[#0a1a3a] px-3 h-10">
-                            <input
-                              type="time"
-                              disabled={!staffTimeEnabled || !isEditable}
-                              value={staffTimeEnabled ? cur.outTime : ''}
-                              onChange={(e) =>
-                                setDraft((prev) => ({
-                                  ...prev,
-                                  [person.id]: { ...cur, outTime: e.target.value },
-                                }))
-                              }
-                              aria-label={`Check Out for ${p.name}`}
-                              className="bg-transparent text-xs text-white w-full focus:outline-none disabled:opacity-40"
-                            />
-                            {isEditable && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  const now = getCurrentHhMm();
-                                  setDraft((prev) => ({
-                                    ...prev,
-                                    [person.id]: {
-                                      ...cur,
-                                      status: cur.status === 'absent' || cur.status === 'leave' || cur.status === 'not_marked' ? 'present' : cur.status,
-                                      outTime: now,
-                                    },
-                                  }));
-                                }}
-                                title="Set Check Out to now"
-                                className="text-emerald-300 shrink-0"
-                              >
-                                <LogOut className="w-3.5 h-3.5" />
-                              </button>
-                            )}
-                          </div>
-                        </div>
-                      </div>
-                    )}
-
-                    {/* Single-Tap Horizontal Status Bar (Screenshot 1) */}
-                    <div className="grid grid-cols-5 gap-1 pt-0.5">
-                      {quickStatuses.map((st) => {
-                        const active = cur.status === st.value;
-                        return (
-                          <button
-                            key={st.value}
-                            type="button"
-                            disabled={!isEditable}
-                            onClick={() => updatePersonStatus(person, st.value)}
-                            className={`min-h-[38px] px-1.5 py-1.5 rounded-full text-xs font-semibold transition whitespace-nowrap disabled:opacity-50 cursor-pointer ${
-                              active
-                                ? st.value === 'present'
-                                  ? 'bg-emerald-500/25 text-emerald-100 border border-emerald-400/60 shadow-sm'
-                                  : st.value === 'absent'
-                                  ? 'bg-rose-500/25 text-rose-100 border border-rose-400/60 shadow-sm'
-                                  : st.value === 'half_day' || st.value === 'late'
-                                  ? 'bg-amber-500/25 text-amber-100 border border-amber-400/60 shadow-sm'
-                                  : 'bg-sky-500/25 text-sky-100 border border-sky-400/60 shadow-sm'
-                                : 'text-slate-400 hover:text-white hover:bg-white/5 border border-transparent'
-                            }`}
-                          >
-                            {st.label}
-                          </button>
-                        );
-                      })}
-                    </div>
-
-                    {/* Remarks & Optional OT */}
-                    <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-[#173059]">
-                      <input
-                        type="text"
-                        disabled={!isEditable}
-                        value={cur.remarks}
-                        onChange={(e) =>
-                          setDraft((prev) => ({ ...prev, [person.id]: { ...cur, remarks: e.target.value } }))
-                        }
-                        placeholder="Add remark or note…"
-                        className="erp-input !h-8 flex-1 min-w-[140px] text-xs disabled:opacity-50"
-                      />
-                      {mode === 'staff' && (
-                        <div className="flex items-center gap-1 rounded-lg border border-[#274b80] bg-[#0b1b3c] px-2 h-8">
-                          <span className="text-[10px] text-cyan-300 font-semibold whitespace-nowrap">OT Hrs</span>
-                          <input
-                            type="number"
-                            step="0.5"
-                            min="0"
-                            max="12"
-                            value={cur.overtimeHours ?? '0'}
-                            onChange={(e) =>
-                              setDraft((prev) => ({
-                                ...prev,
-                                [person.id]: { ...cur, overtimeHours: e.target.value },
-                              }))
-                            }
-                            aria-label={`Overtime hours for ${p.name}`}
-                            className="w-12 bg-transparent text-xs text-white text-right focus:outline-none tabular-nums"
-                          />
-                        </div>
+                        </th>
                       )}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
+                      <th className="py-3 px-3">{mode === 'students' ? 'Student' : 'Employee'}</th>
+                      <th className="py-3 px-3">{mode === 'students' ? 'Class' : 'Department'}</th>
+                      {mode === 'staff' && <th className="py-3 px-3">Check In / Out &amp; OT</th>}
+                      <th className="py-3 px-3">Attendance Status</th>
+                      <th className="py-3 px-3">Remarks</th>
+                      <th className="py-3 px-3 text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#173059]">
+                    {pagedRows.map((person) => {
+                      const p = person.payload || {};
+                      const cur = draft[person.id] || {
+                        status: 'not_marked' as DraftAttendanceStatus,
+                        inTime: '',
+                        outTime: '',
+                        remarks: '',
+                        overtimeHours: '0',
+                      };
+                      const checked = Boolean(selectedIds[person.id]);
+                      const quickStatuses: Array<{ value: AttendanceStatus; label: string }> = [
+                        { value: 'present', label: 'Present' },
+                        { value: 'absent', label: 'Absent' },
+                        { value: 'half_day', label: 'Half Day' },
+                        { value: 'leave', label: 'Leave' },
+                        { value: 'late', label: 'Late' },
+                      ];
+                      const staffTimeEnabled =
+                        mode === 'staff' && (cur.status === 'present' || cur.status === 'half_day' || cur.status === 'late');
+                      const atts: AttachmentItem[] = Array.isArray(p.attachments) ? p.attachments : [];
+                      const photo = atts.find((a) => a.category === 'Passport Photo' || a.mimeType?.startsWith('image/'));
 
-            {/* Pagination Bar (Screenshot 1) */}
+                      return (
+                        <tr
+                          key={person.id}
+                          onClick={(e) => {
+                            const target = e.target as HTMLElement | null;
+                            if (target?.closest('[data-no-row-click="true"],button,input,select,a,label')) return;
+                            setDetailPerson(person);
+                          }}
+                          className={`cursor-pointer transition hover:bg-[#102652]/40 ${
+                            checked ? 'bg-cyan-500/10' : ''
+                          }`}
+                        >
+                          {isEditable && (
+                            <td className="py-2.5 pl-3 pr-2 align-middle" data-no-row-click="true">
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={() =>
+                                  setSelectedIds((prev) => ({ ...prev, [person.id]: !prev[person.id] }))
+                                }
+                                aria-label={`Select ${p.name}`}
+                                className="w-4 h-4 accent-cyan-400 cursor-pointer"
+                              />
+                            </td>
+                          )}
+                          <td className="py-2.5 px-3 align-middle min-w-[210px]">
+                            <div className="flex items-center gap-2.5">
+                              {photo ? (
+                                <img
+                                  src={photo.dataUrl}
+                                  alt={p.name}
+                                  className="w-8 h-8 rounded-full object-cover border border-cyan-400/40 shrink-0"
+                                />
+                              ) : (
+                                <div className="w-8 h-8 rounded-full bg-[#102652] border border-[#284e84] flex items-center justify-center text-[10px] font-bold text-cyan-300 shrink-0">
+                                  {String(p.name || 'U').slice(0, 2).toUpperCase()}
+                                </div>
+                              )}
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <span className="font-bold text-white truncate">{p.name || 'Unnamed'}</span>
+                                  {mode === 'students' && p.rollNo && (
+                                    <span className="px-1.5 py-0.5 rounded bg-cyan-500/15 border border-cyan-400/30 text-[10px] font-semibold text-cyan-200 tabular-nums">
+                                      Roll #{p.rollNo}
+                                    </span>
+                                  )}
+                                </div>
+                                <p className="text-[11px] text-slate-400 truncate mt-0.5">
+                                  {mode === 'students'
+                                    ? `Guardian: ${p.guardianName || '—'}${p.guardianPhone ? ` · ${p.guardianPhone}` : ''}`
+                                    : `${p.departmentName || 'General'} · ${p.designation || p.roleKey || 'Staff'}`}
+                                </p>
+                              </div>
+                            </div>
+                          </td>
+                          <td className="py-2.5 px-3 align-middle whitespace-nowrap">
+                            <span className="font-semibold text-slate-200">
+                              {mode === 'students' ? p.className || classLabel : p.departmentName || 'General'}
+                            </span>
+                          </td>
+                          {mode === 'staff' && (
+                            <td className="py-2.5 px-3 align-middle" data-no-row-click="true">
+                              <div className="flex items-center gap-1.5">
+                                <input
+                                  type="time"
+                                  disabled={!staffTimeEnabled || !isEditable}
+                                  value={staffTimeEnabled ? cur.inTime : ''}
+                                  onChange={(e) =>
+                                    setDraft((prev) => ({
+                                      ...prev,
+                                      [person.id]: { ...cur, inTime: e.target.value },
+                                    }))
+                                  }
+                                  aria-label={`Check In for ${p.name}`}
+                                  className="erp-input !h-8 !w-[104px] text-[11px] tabular-nums disabled:opacity-40"
+                                />
+                                <input
+                                  type="time"
+                                  disabled={!staffTimeEnabled || !isEditable}
+                                  value={staffTimeEnabled ? cur.outTime : ''}
+                                  onChange={(e) =>
+                                    setDraft((prev) => ({
+                                      ...prev,
+                                      [person.id]: { ...cur, outTime: e.target.value },
+                                    }))
+                                  }
+                                  aria-label={`Check Out for ${p.name}`}
+                                  className="erp-input !h-8 !w-[104px] text-[11px] tabular-nums disabled:opacity-40"
+                                />
+                                <input
+                                  type="number"
+                                  step="0.5"
+                                  min="0"
+                                  max="12"
+                                  disabled={!isEditable}
+                                  value={cur.overtimeHours ?? '0'}
+                                  onChange={(e) =>
+                                    setDraft((prev) => ({
+                                      ...prev,
+                                      [person.id]: { ...cur, overtimeHours: e.target.value },
+                                    }))
+                                  }
+                                  title="Overtime hours"
+                                  aria-label={`Overtime hours for ${p.name}`}
+                                  className="erp-input !h-8 !w-14 text-[11px] text-right tabular-nums"
+                                />
+                              </div>
+                            </td>
+                          )}
+                          <td className="py-2.5 px-3 align-middle min-w-[340px]" data-no-row-click="true">
+                            <div className="inline-flex flex-nowrap items-center gap-1 whitespace-nowrap">
+                              {quickStatuses.map((st) => {
+                                const active = cur.status === st.value;
+                                return (
+                                  <button
+                                    key={st.value}
+                                    type="button"
+                                    disabled={!isEditable}
+                                    onClick={() => updatePersonStatus(person, st.value)}
+                                    className={`px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border transition whitespace-nowrap shrink-0 disabled:opacity-50 cursor-pointer ${
+                                      active
+                                        ? st.value === 'present'
+                                          ? 'bg-emerald-600 text-white border-emerald-500 shadow-sm'
+                                          : st.value === 'absent'
+                                          ? 'bg-rose-600 text-white border-rose-500 shadow-sm'
+                                          : st.value === 'half_day' || st.value === 'late'
+                                          ? 'bg-amber-600 text-white border-amber-500 shadow-sm'
+                                          : 'bg-sky-600 text-white border-sky-500 shadow-sm'
+                                        : 'border-[#274b80] bg-[#081530] text-slate-300 hover:border-cyan-400'
+                                    }`}
+                                  >
+                                    {st.label}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </td>
+                          <td className="py-2.5 px-3 align-middle min-w-[150px]" data-no-row-click="true">
+                            <input
+                              type="text"
+                              disabled={!isEditable}
+                              value={cur.remarks}
+                              onChange={(e) =>
+                                setDraft((prev) => ({
+                                  ...prev,
+                                  [person.id]: { ...cur, remarks: e.target.value },
+                                }))
+                              }
+                              placeholder="Add remark…"
+                              className="erp-input !h-8 text-xs disabled:opacity-50"
+                            />
+                          </td>
+                          <td className="py-2.5 px-3 align-middle text-right" data-no-row-click="true">
+                            <KebabActionMenu
+                              label={`Actions for ${p.name || 'person'}`}
+                              items={[
+                                {
+                                  label: 'View Details',
+                                  onClick: () => setDetailPerson(person),
+                                },
+                                ...(isEditable && cur.status !== 'not_marked'
+                                  ? [
+                                      {
+                                        label: 'Clear to Not Marked',
+                                        onClick: () =>
+                                          setDraft((prev) => ({
+                                            ...prev,
+                                            [person.id]: { ...cur, status: 'not_marked', inTime: '', outTime: '' },
+                                          })),
+                                      },
+                                    ]
+                                  : []),
+                              ]}
+                            />
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+
+            {/* Pagination Bar */}
             <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-slate-400 pt-2 border-t border-[#1c396b]">
               <div className="flex items-center gap-3">
                 <span className="tabular-nums">
@@ -1338,14 +1555,14 @@ export function AttendanceView({
         )}
       </div>
 
-      {/* Bottom Attendance Actions Card (Screenshot 1) */}
+      {/* Bottom Attendance Actions Card */}
       {isEditable && activeRows.length > 0 && (
         <div className="erp-glass rounded-2xl p-4 sm:p-5 space-y-3">
           <div className="flex items-center justify-between gap-2">
             <div>
               <h3 className="text-base font-bold text-white">Attendance Actions</h3>
               <p className="text-xs text-slate-400">
-                Date: <span className="tabular-nums font-medium text-slate-300">{selectedDate}</span> ·{' '}
+                Date: <span className="tabular-nums font-medium text-slate-300">{formatDateIN(selectedDate)}</span> ·{' '}
                 <span className="tabular-nums">{stats.present + stats.absent + stats.halfDay + stats.leave + stats.late}</span> marked,{' '}
                 <span className="tabular-nums">{stats.notMarked}</span> pending
               </p>
@@ -1376,6 +1593,69 @@ export function AttendanceView({
         </div>
       )}
 
+      {/* Person Full Profile & Attendance Details Modal */}
+      <Modal
+        open={Boolean(detailPerson)}
+        title={detailPerson?.payload?.name || 'Profile Details'}
+        subtitle={
+          detailPerson
+            ? mode === 'students'
+              ? `${detailPerson.payload?.className || classLabel}${detailPerson.payload?.rollNo ? ` · Roll #${detailPerson.payload.rollNo}` : ''}`
+              : `${detailPerson.payload?.departmentName || 'General'} · ${detailPerson.payload?.designation || detailPerson.payload?.roleKey || 'Staff'}`
+            : ''
+        }
+        onClose={() => setDetailPerson(null)}
+        maxWidth="max-w-lg"
+      >
+        {detailPerson && (() => {
+          const dp = detailPerson.payload || {};
+          const cur = draft[detailPerson.id];
+          return (
+            <div className="space-y-3 text-xs">
+              <div className="rounded-xl border border-[#1f3e70] bg-[#081530] p-4 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold text-cyan-300">
+                    {mode === 'students' ? 'Student Information' : 'Employee Information'}
+                  </span>
+                  <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold ${statusPillClasses(cur?.status || 'not_marked')}`}>
+                    {formatStatusLabel(cur?.status || 'not_marked')}
+                  </span>
+                </div>
+                {mode === 'students' ? (
+                  <>
+                    <p><b className="text-slate-400">Admission ID:</b> <span className="font-mono">{dp.admissionNo || 'Auto-assigned'}</span></p>
+                    <p><b className="text-slate-400">Roll Number:</b> {dp.rollNo || '—'}</p>
+                    <p><b className="text-slate-400">Class:</b> {dp.className || classLabel}</p>
+                    <p><b className="text-slate-400">Date of Birth:</b> {formatDateIN(dp.dob)}</p>
+                    <p><b className="text-slate-400">Father / Guardian:</b> {dp.guardianName || '—'}</p>
+                    <p><b className="text-slate-400">Guardian Phone:</b> {dp.guardianPhone || dp.phone || '—'}</p>
+                    <p><b className="text-slate-400">Guardian Email:</b> {dp.guardianEmail || '—'}</p>
+                  </>
+                ) : (
+                  <>
+                    <p><b className="text-slate-400">Employee ID:</b> <span className="font-mono">{dp.employeeCode || 'Auto-assigned'}</span></p>
+                    <p><b className="text-slate-400">Department:</b> {dp.departmentName || 'General'}</p>
+                    <p><b className="text-slate-400">Designation:</b> {dp.designation || dp.roleKey || 'Staff'}</p>
+                    <p><b className="text-slate-400">Mobile:</b> {dp.phone || dp.mobile || '—'}</p>
+                    <p><b className="text-slate-400">Email:</b> {dp.email || '—'}</p>
+                    <p><b className="text-slate-400">Attendance Date:</b> {formatDateIN(selectedDate)}</p>
+                    {(cur?.inTime || cur?.outTime) && (
+                      <p><b className="text-slate-400">Timing:</b> {formatTime12h(cur.inTime)} – {formatTime12h(cur.outTime)}</p>
+                    )}
+                  </>
+                )}
+                {cur?.remarks && <p><b className="text-slate-400">Remarks:</b> {cur.remarks}</p>}
+              </div>
+              <div className="flex justify-end">
+                <button type="button" onClick={() => setDetailPerson(null)} className="erp-btn-secondary text-xs">
+                  Close
+                </button>
+              </div>
+            </div>
+          );
+        })()}
+      </Modal>
+
       {/* Bulk Confirmation Dialog */}
       <ConfirmDialog
         open={Boolean(pendingBulkConfirm)}
@@ -1388,7 +1668,7 @@ export function AttendanceView({
           pendingBulkConfirm
             ? `This applies "${formatStatusLabel(pendingBulkConfirm.status)}" to ${
                 pendingBulkConfirm.onlySelected ? selectedKeys.length : activeRows.length
-              } visible ${nounPlural} on ${selectedDate}. You can review before clicking Save Attendance.`
+              } visible ${nounPlural} on ${formatDateIN(selectedDate)}. You can review before clicking Save Attendance.`
             : ''
         }
         confirmLabel={

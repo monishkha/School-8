@@ -13,14 +13,11 @@ import {
   ChevronRight,
   Clock,
   Download,
-  Edit3,
-  Eye,
   FileCheck2,
   FileSpreadsheet,
   FileText,
   History,
   KeyRound,
-  LayoutGrid,
   Lock,
   LogIn,
   LogOut,
@@ -32,7 +29,6 @@ import {
   ShieldAlert,
   ShieldCheck,
   Sparkles,
-  Table2,
   Unlock,
   Users,
   X,
@@ -87,11 +83,14 @@ import {
 import {
   ConfirmDialog,
   EmptyState,
+  IndianDateInput,
+  KebabActionMenu,
   Modal,
   SkeletonLoader,
   StatusBadge,
   WorkspaceTabs,
 } from '../../components/UiPrimitives';
+import { formatDateIN, formatDateLongIN } from '../../lib/dateFormat';
 import { AttendanceModuleNav, AttendanceSuitePageId } from './AttendanceModuleNav';
 
 type DraftStatus = EmployeeAttendanceStatus | 'not_marked';
@@ -152,10 +151,7 @@ const REPORT_TYPES = [
 ] as const;
 
 function formatLongDateDisplay(yyyyMmDd: string): string {
-  const parts = String(yyyyMmDd || '').split('-').map(Number);
-  if (parts.length !== 3 || parts.some(Number.isNaN)) return yyyyMmDd;
-  const dt = new Date(parts[0], parts[1] - 1, parts[2]);
-  return dt.toLocaleDateString('en-GB', { day: '2-digit', month: 'long', year: 'numeric' });
+  return formatDateLongIN(yyyyMmDd) || yyyyMmDd;
 }
 
 function getCurrentHhMm(): string {
@@ -285,7 +281,6 @@ export function EmployeeAttendancePage({
   const [shiftFilter, setShiftFilter] = useState('ALL');
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
-  const [viewMode, setViewMode] = useState<'cards' | 'table'>('cards');
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(15);
 
@@ -1897,12 +1892,11 @@ export function EmployeeAttendancePage({
           <div className="flex flex-wrap items-center gap-2 print:hidden">
             <div className="flex items-center gap-1.5">
               <Calendar className="w-4 h-4 text-cyan-400 shrink-0" />
-              <input
-                type="date"
+              <IndianDateInput
                 value={selectedDate}
-                onChange={(e) => handleDateChange(e.target.value)}
-                className="erp-input !w-auto text-xs font-semibold"
-                aria-label="Attendance date"
+                onChange={handleDateChange}
+                className="!w-[165px] text-xs font-semibold"
+                ariaLabel="Attendance date"
               />
             </div>
             <button
@@ -1979,7 +1973,7 @@ export function EmployeeAttendancePage({
           <div className="flex items-center gap-2">
             <Sparkles className="w-4 h-4 shrink-0" />
             <span>
-              <b>Calendar Status ({selectedDate}):</b> {calendarDay.label}
+              <b>Calendar Status ({formatDateIN(selectedDate)}):</b> {calendarDay.label}
               {calendarDay.description ? ` — ${calendarDay.description}` : ''}
             </span>
           </div>
@@ -2110,7 +2104,7 @@ export function EmployeeAttendancePage({
             <div className="space-y-0.5">
               <p className="font-bold flex items-center gap-2">
                 <Send className="w-4 h-4 text-sky-300 shrink-0" />
-                Submitted for Super Admin Review ({selectedDate})
+                Submitted for Super Admin Review ({formatDateIN(selectedDate)})
               </p>
               <p className="text-sky-200/85">
                 Submitted by <b>{currentDayWorkflow?.submittedBy || 'HR Staff'}</b>
@@ -2127,7 +2121,7 @@ export function EmployeeAttendancePage({
                   onClick={() => openDayDetailsReview(selectedDate)}
                   className="erp-btn-secondary text-xs"
                 >
-                  <Eye className="w-3.5 h-3.5 text-cyan-300" /> View Details
+                  <FileText className="w-3.5 h-3.5 text-cyan-300" /> View Details
                 </button>
                 <button
                   type="button"
@@ -2597,7 +2591,7 @@ export function EmployeeAttendancePage({
 
       {/* Employee Attendance List + Filter Chips + Bulk Tools + Cards/Table View */}
       <div className="erp-glass rounded-2xl p-4 sm:p-5 space-y-4">
-        {/* List Header with Employee Count & View Switcher */}
+        {/* List Header with Employee Count */}
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2.5">
             <h3 className="text-base font-bold text-white">Employee Attendance List</h3>
@@ -2605,29 +2599,9 @@ export function EmployeeAttendancePage({
               {filteredEmployees.length} Employees
             </span>
           </div>
-
-          <div className="hidden md:flex flex-wrap items-center gap-2">
-            <div className="inline-flex rounded-xl border border-[#24497d] bg-[#081530] p-0.5 text-xs">
-              <button
-                type="button"
-                onClick={() => setViewMode('cards')}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-semibold transition whitespace-nowrap cursor-pointer ${
-                  viewMode === 'cards' ? 'bg-cyan-500/20 text-cyan-200' : 'text-slate-400 hover:text-white'
-                }`}
-              >
-                <LayoutGrid className="w-3.5 h-3.5" /> Cards
-              </button>
-              <button
-                type="button"
-                onClick={() => setViewMode('table')}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-semibold transition whitespace-nowrap cursor-pointer ${
-                  viewMode === 'table' ? 'bg-cyan-500/20 text-cyan-200' : 'text-slate-400 hover:text-white'
-                }`}
-              >
-                <Table2 className="w-3.5 h-3.5" /> Table
-              </button>
-            </div>
-          </div>
+          <span className="text-[11px] text-slate-400">
+            Click any employee name to inspect or edit full shift timings
+          </span>
         </div>
 
         {/* Clickable Status Filter Chips (Screenshot 1) */}
@@ -2775,7 +2749,7 @@ export function EmployeeAttendancePage({
             </div>
           </div>
 
-          <div className="hidden md:flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             {hasUnsavedChanges && (
               <button
                 type="button"
@@ -2838,301 +2812,8 @@ export function EmployeeAttendancePage({
           />
         ) : (
           <>
-            {/* Responsive Cards View (Screenshot Reference: 2x2 Big Status Grid + In/Out Time + Mark as Late) */}
-            <div className={viewMode === 'cards' ? 'grid grid-cols-1 lg:grid-cols-2 gap-3.5' : 'md:hidden space-y-3'}>
-              {pagedEmployees.map((emp) => {
-                const ep = emp.payload || {};
-                const row = draft[emp.id] || {
-                  status: 'not_marked' as DraftStatus,
-                  inTime: '',
-                  outTime: '',
-                  lateMinutes: 0,
-                  earlyDepartureMinutes: 0,
-                  workingHours: 0,
-                  overtimeHours: 0,
-                  isLate: false,
-                  missingCheckout: false,
-                  otManuallyEdited: false,
-                  remarks: '',
-                };
-                const worked = isWorkedStatus(row.status);
-                const checked = Boolean(selectedIds[emp.id]);
-                const shCfg = getEmployeeShiftConfig(ep);
-                const coreGridOptions: Array<{
-                  value: DraftStatus;
-                  label: string;
-                  glyph: string;
-                  activeCls: string;
-                }> = [
-                  {
-                    value: 'present',
-                    label: 'Present',
-                    glyph: '✓',
-                    activeCls: 'bg-emerald-600 text-white border-emerald-400 shadow-sm',
-                  },
-                  {
-                    value: 'absent',
-                    label: 'Absent',
-                    glyph: '✕',
-                    activeCls: 'bg-rose-600 text-white border-rose-400 shadow-sm',
-                  },
-                  {
-                    value: 'half_day',
-                    label: 'Half Day',
-                    glyph: '◐',
-                    activeCls: 'bg-amber-600 text-white border-amber-400 shadow-sm',
-                  },
-                  {
-                    value: 'paid_leave',
-                    label: 'Leave',
-                    glyph: '▣',
-                    activeCls: 'bg-violet-600 text-white border-violet-400 shadow-sm',
-                  },
-                ];
-
-                return (
-                  <div
-                    key={emp.id}
-                    className={`rounded-2xl border p-4 space-y-3 transition ${
-                      row.error
-                        ? 'border-rose-500/60 bg-rose-950/30'
-                        : checked
-                        ? 'border-cyan-400/75 bg-cyan-500/10'
-                        : 'border-[#1f3e6e] bg-[#081530]/90'
-                    }`}
-                  >
-                    <div className="flex items-start justify-between gap-2.5">
-                      <div className="flex items-start gap-2.5 min-w-0">
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          onChange={() => setSelectedIds((p) => ({ ...p, [emp.id]: !p[emp.id] }))}
-                          aria-label={`Select ${ep.name}`}
-                          className="w-4 h-4 mt-1 accent-cyan-400 shrink-0 cursor-pointer"
-                        />
-                        <div className="min-w-0">
-                          <p className="text-sm font-bold text-white truncate">
-                            {ep.name || 'Employee'}
-                            {ep.employeeCode ? (
-                              <span className="ml-1.5 text-[11px] font-mono font-normal text-cyan-300">
-                                ({ep.employeeCode})
-                              </span>
-                            ) : null}
-                          </p>
-                          <p className="text-xs text-slate-400 truncate mt-0.5">
-                            {ep.designation || ep.roleName || 'Staff'} · {ep.departmentName || 'General'}
-                          </p>
-                        </div>
-                      </div>
-                      <div className="flex flex-col items-end gap-1 shrink-0">
-                        <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold whitespace-nowrap ${statusPillBadgeClass(row.status)}`}>
-                          {formatStatusLabel(row.status)}
-                        </span>
-                        {row.isLate && (
-                          <span className="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-200 border border-amber-400/40 text-[10px] font-semibold whitespace-nowrap">
-                            {row.lateMinutes > 0 ? `Late ${row.lateMinutes}m` : 'Marked Late'}
-                          </span>
-                        )}
-                      </div>
-                    </div>
-
-                    <div className="space-y-2">
-                      <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                        Mark Attendance
-                      </p>
-                      <div className="grid grid-cols-2 gap-2">
-                        {coreGridOptions.map((opt) => {
-                          const active =
-                            row.status === opt.value ||
-                            (opt.value === 'paid_leave' && (row.status === 'unpaid_leave' || row.status === 'leave')) ||
-                            (opt.value === 'present' && row.status === 'late');
-                          return (
-                            <button
-                              key={opt.value}
-                              type="button"
-                              disabled={isLockedForEdits}
-                              onClick={() => handleStatusSelect(emp, opt.value)}
-                              className={`min-h-[40px] px-3 py-2 rounded-full text-xs font-bold border transition flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer disabled:opacity-45 ${
-                                active
-                                  ? opt.activeCls
-                                  : 'border-[#274b80] bg-[#0b1b3c] text-slate-200 hover:border-cyan-400/60'
-                              }`}
-                            >
-                              <span>{opt.glyph}</span>
-                              <span>{opt.label}</span>
-                            </button>
-                          );
-                        })}
-                      </div>
-
-                      {(policy.enableWfhStatus || policy.enableCompOffStatus) && (
-                        <div className="flex flex-wrap gap-1.5">
-                          {policy.enableWfhStatus && (
-                            <button
-                              type="button"
-                              disabled={isLockedForEdits}
-                              onClick={() => handleStatusSelect(emp, 'work_from_home')}
-                              className={`px-3 py-1 rounded-full text-[11px] font-semibold border transition cursor-pointer disabled:opacity-45 ${
-                                row.status === 'work_from_home'
-                                  ? 'bg-sky-600 text-white border-sky-400'
-                                  : 'border-[#274b80] bg-[#0b1b3c] text-slate-300 hover:border-sky-400/60'
-                              }`}
-                            >
-                              Work From Home
-                            </button>
-                          )}
-                          {policy.enableCompOffStatus && (
-                            <button
-                              type="button"
-                              disabled={isLockedForEdits}
-                              onClick={() => handleStatusSelect(emp, 'comp_off')}
-                              className={`px-3 py-1 rounded-full text-[11px] font-semibold border transition cursor-pointer disabled:opacity-45 ${
-                                row.status === 'comp_off'
-                                  ? 'bg-indigo-600 text-white border-indigo-400'
-                                  : 'border-[#274b80] bg-[#0b1b3c] text-slate-300 hover:border-indigo-400/60'
-                              }`}
-                            >
-                              Compensatory Off
-                            </button>
-                          )}
-                        </div>
-                      )}
-                    </div>
-
-                    {worked && (
-                      <div className="space-y-2.5 pt-1 border-t border-[#173059]">
-                        <div className="grid grid-cols-2 gap-2.5">
-                          <div>
-                            <div className="flex items-center justify-between text-[11px] text-slate-400 mb-1">
-                              <span>In-Time</span>
-                              <span className="tabular-nums font-semibold text-cyan-300">
-                                {formatTime12h(row.inTime)}
-                              </span>
-                            </div>
-                            <div className="flex items-center gap-1 rounded-full border border-[#284f86] bg-[#0a1a3a] px-3 h-10">
-                              <input
-                                type="time"
-                                disabled={isLockedForEdits}
-                                value={row.inTime}
-                                onChange={(e) => updateEmployeeRow(emp.id, { inTime: e.target.value })}
-                                aria-label={`In-Time for ${ep.name}`}
-                                className="bg-transparent text-xs text-white w-full focus:outline-none disabled:opacity-40"
-                              />
-                              {!isLockedForEdits && (
-                                <button
-                                  type="button"
-                                  onClick={() => captureNowTime(emp.id, 'inTime')}
-                                  title="Capture current In-Time"
-                                  className="text-cyan-300 shrink-0"
-                                >
-                                  <LogIn className="w-3.5 h-3.5" />
-                                </button>
-                              )}
-                            </div>
-                          </div>
-                          <div>
-                            <div className="flex items-center justify-between text-[11px] text-slate-400 mb-1">
-                              <span>Out-Time</span>
-                              <span className="tabular-nums font-semibold text-emerald-300">
-                                {formatTime12h(row.outTime)}
-                              </span>
-                            </div>
-                            <div className="flex items-center gap-1 rounded-full border border-[#284f86] bg-[#0a1a3a] px-3 h-10">
-                              <input
-                                type="time"
-                                disabled={isLockedForEdits}
-                                value={row.outTime}
-                                onChange={(e) => updateEmployeeRow(emp.id, { outTime: e.target.value })}
-                                aria-label={`Out-Time for ${ep.name}`}
-                                className="bg-transparent text-xs text-white w-full focus:outline-none disabled:opacity-40"
-                              />
-                              {!isLockedForEdits && (
-                                <button
-                                  type="button"
-                                  onClick={() => captureNowTime(emp.id, 'outTime')}
-                                  title="Capture current Out-Time"
-                                  className="text-emerald-300 shrink-0"
-                                >
-                                  <LogOut className="w-3.5 h-3.5" />
-                                </button>
-                              )}
-                            </div>
-                          </div>
-                        </div>
-
-                        <button
-                          type="button"
-                          disabled={isLockedForEdits}
-                          onClick={() => updateEmployeeRow(emp.id, { isLate: !row.isLate })}
-                          aria-pressed={row.isLate}
-                          className="inline-flex items-center gap-2 text-xs font-semibold text-slate-200 hover:text-white cursor-pointer disabled:opacity-45"
-                        >
-                          <span
-                            className={`w-4 h-4 rounded-full border flex items-center justify-center transition ${
-                              row.isLate
-                                ? 'bg-amber-500 border-amber-400 text-slate-950'
-                                : 'border-slate-400 bg-transparent'
-                            }`}
-                          >
-                            {row.isLate && <Check className="w-2.5 h-2.5 stroke-[3]" />}
-                          </span>
-                          <span>Mark as Late</span>
-                          {row.lateMinutes > 0 && (
-                            <span className="text-[11px] text-amber-300 tabular-nums">({row.lateMinutes}m late)</span>
-                          )}
-                        </button>
-                      </div>
-                    )}
-
-                    {row.error && (
-                      <p className="text-[11px] text-rose-300 flex items-center gap-1">
-                        <AlertTriangle className="w-3.5 h-3.5 shrink-0" /> {row.error}
-                      </p>
-                    )}
-
-                    {row.missingCheckout && !row.error && (
-                      <p className="text-[11px] text-amber-300 flex items-center gap-1">
-                        <AlertTriangle className="w-3.5 h-3.5 shrink-0" /> Missing Check-Out time
-                      </p>
-                    )}
-
-                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400 pt-2 border-t border-[#173059]">
-                      <span className="tabular-nums">
-                        Shift: <b className="text-slate-300">{shCfg.shiftStart}–{shCfg.shiftEnd}</b> · Work:{' '}
-                        <b className="text-cyan-200">{row.workingHours.toFixed(1)}h</b>
-                        {row.overtimeHours > 0 && ` · OT ${row.overtimeHours}h`}
-                        {row.earlyDepartureMinutes > 0 && ` · Early Out ${row.earlyDepartureMinutes}m`}
-                      </span>
-                      <div className="inline-flex items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => setInspectEmpId(emp.id)}
-                          className="text-cyan-300 font-semibold hover:underline"
-                        >
-                          Details / Remarks
-                        </button>
-                        {onOpenEmployeeDetail && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const [yr, mo] = selectedDate.split('-').map(Number);
-                              onOpenEmployeeDetail(emp.id, yr, mo);
-                            }}
-                            title="Open Monthly Attendance Detail"
-                            className="text-sky-300 font-semibold hover:underline"
-                          >
-                            Monthly
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-
-            {/* Desktop Spreadsheet Table (shown on >= md when Table view selected) */}
-            <div className={viewMode === 'table' ? 'hidden md:block overflow-x-auto rounded-xl border border-[#1f3e6e]' : 'hidden'}>
+            {/* Always-Visible Spreadsheet Table */}
+            <div className="overflow-x-auto rounded-xl border border-[#1f3e6e]">
               <table className="w-full text-left border-collapse text-xs">
                 <thead>
                   <tr className="bg-[#0c2047] border-b border-[#1f3e6e] text-slate-300">
@@ -3145,8 +2826,7 @@ export function EmployeeAttendancePage({
                         className="w-4 h-4 accent-cyan-400 cursor-pointer"
                       />
                     </th>
-                    <th className="px-3 py-3 font-semibold uppercase tracking-wider whitespace-nowrap">Employee ID</th>
-                    <th className="px-3 py-3 font-semibold uppercase tracking-wider whitespace-nowrap">Employee Name</th>
+                    <th className="px-3 py-3 font-semibold uppercase tracking-wider whitespace-nowrap">Employee</th>
                     <th className="px-3 py-3 font-semibold uppercase tracking-wider whitespace-nowrap">Designation</th>
                     <th className="px-3 py-3 font-semibold uppercase tracking-wider whitespace-nowrap">Department</th>
                     <th className="px-3 py-3 font-semibold uppercase tracking-wider whitespace-nowrap">Shift</th>
@@ -3202,9 +2882,6 @@ export function EmployeeAttendancePage({
                             className="w-4 h-4 accent-cyan-400 cursor-pointer"
                           />
                         </td>
-                        <td className="px-3 py-2.5 font-mono text-[11px] text-cyan-300 whitespace-nowrap">
-                          {ep.employeeCode || '—'}
-                        </td>
                         <td className="px-3 py-2.5 min-w-[185px]">
                           <div className="flex items-center gap-2.5">
                             {photoUrl ? (
@@ -3219,23 +2896,14 @@ export function EmployeeAttendancePage({
                               </div>
                             )}
                             <div className="min-w-0">
-                              {onOpenEmployeeDetail ? (
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    const [yr, mo] = selectedDate.split('-').map(Number);
-                                    onOpenEmployeeDetail(emp.id, yr, mo);
-                                  }}
-                                  className="font-semibold text-white hover:text-cyan-300 text-left truncate block max-w-[145px]"
-                                  title="Open Monthly Attendance Detail"
-                                >
-                                  {ep.name || 'Employee'}
-                                </button>
-                              ) : (
-                                <p className="font-semibold text-white truncate max-w-[145px]">
-                                  {ep.name || 'Employee'}
-                                </p>
-                              )}
+                              <button
+                                type="button"
+                                onClick={() => setInspectEmpId(emp.id)}
+                                className="font-semibold text-white hover:text-cyan-300 text-left truncate block max-w-[165px] cursor-pointer"
+                                title="View Attendance Details"
+                              >
+                                {ep.name || 'Employee'}
+                              </button>
                               {ep.phone && (
                                 <p className="text-[10px] text-slate-400 tabular-nums">{ep.phone}</p>
                               )}
@@ -3400,29 +3068,26 @@ export function EmployeeAttendancePage({
                           />
                         </td>
                         <td className="px-3 py-2.5 text-right whitespace-nowrap">
-                          <div className="inline-flex items-center gap-1">
-                            <button
-                              type="button"
-                              onClick={() => setInspectEmpId(emp.id)}
-                              title="Edit / Inspect Details"
-                              className="p-1.5 rounded-lg border border-[#24497d] bg-[#091838] text-slate-200 hover:border-cyan-400 hover:text-cyan-200"
-                            >
-                              {isLockedForEdits ? <Eye className="w-3.5 h-3.5" /> : <Edit3 className="w-3.5 h-3.5" />}
-                            </button>
-                            {onOpenEmployeeDetail && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  const [yr, mo] = selectedDate.split('-').map(Number);
-                                  onOpenEmployeeDetail(emp.id, yr, mo);
-                                }}
-                                title="Open Monthly Attendance Detail"
-                                className="p-1.5 rounded-lg border border-cyan-400/35 bg-cyan-500/15 text-cyan-200 hover:bg-cyan-500/25"
-                              >
-                                <CalendarDays className="w-3.5 h-3.5" />
-                              </button>
-                            )}
-                          </div>
+                          <KebabActionMenu
+                            label={`Actions for ${ep.name || 'employee'}`}
+                            items={[
+                              {
+                                label: isLockedForEdits ? 'View Attendance Details' : 'Inspect / Edit Attendance',
+                                onClick: () => setInspectEmpId(emp.id),
+                              },
+                              ...(onOpenEmployeeDetail
+                                ? [
+                                    {
+                                      label: 'Open Monthly Detail',
+                                      onClick: () => {
+                                        const [yr, mo] = selectedDate.split('-').map(Number);
+                                        onOpenEmployeeDetail(emp.id, yr, mo);
+                                      },
+                                    },
+                                  ]
+                                : []),
+                            ]}
+                          />
                         </td>
                       </tr>
                     );
@@ -3489,7 +3154,7 @@ export function EmployeeAttendancePage({
                     {canApproveOrLock ? 'Super Admin Personal Attendance Actions' : 'HR Staff Attendance Actions'}
                   </h4>
                   <p className="text-xs text-slate-400 tabular-nums">
-                    {selectedDate} · {stats.present + stats.absent + stats.halfDay + stats.onLeave} marked · {stats.notMarked} pending
+                    {formatDateIN(selectedDate)} · {stats.present + stats.absent + stats.halfDay + stats.onLeave} marked · {stats.notMarked} pending
                     {hasUnsavedChanges ? ` · ${dirtyEmployeeIds.length} unsaved edit(s)` : ''}
                   </p>
                 </div>
@@ -3607,7 +3272,7 @@ export function EmployeeAttendancePage({
                       <div className="flex flex-wrap items-start justify-between gap-3">
                         <div>
                           <div className="flex flex-wrap items-center gap-2">
-                            <span className="text-sm font-bold text-white tabular-nums">{wf.date}</span>
+                            <span className="text-sm font-bold text-white tabular-nums">{formatDateIN(wf.date)}</span>
                             <span className="text-xs text-slate-400">({formatLongDateDisplay(wf.date)})</span>
                             <StatusBadge status={state === 'LOCKED' ? 'Final Locked' : state.replace(/_/g, ' ')} />
                             {wf.version > 1 && (
@@ -3652,7 +3317,7 @@ export function EmployeeAttendancePage({
                             onClick={() => openDayDetailsReview(wf.date)}
                             className="erp-btn-secondary text-xs"
                           >
-                            <Eye className="w-3.5 h-3.5 text-cyan-300" /> View Details
+                            <FileText className="w-3.5 h-3.5 text-cyan-300" /> View Details
                           </button>
                           <button
                             type="button"
@@ -3828,7 +3493,7 @@ export function EmployeeAttendancePage({
             ? 'Submit Attendance to Super Admin'
             : 'Review & Save Attendance Draft'
         }
-        subtitle={`Attendance Date: ${formatLongDateDisplay(selectedDate)} (${selectedDate})`}
+        subtitle={`Attendance Date: ${formatLongDateDisplay(selectedDate)} (${formatDateIN(selectedDate)})`}
         maxWidth="max-w-lg"
       >
         {saveSummaryModal && (
@@ -3889,7 +3554,7 @@ export function EmployeeAttendancePage({
                   Super Admin Direct Self-Approval &amp; Final Lock
                 </p>
                 <p>
-                  No secondary Admin approval is required. Confirming will stamp <b>Approved</b> and <b>Final Locked</b> on {selectedDate} immediately and disable further silent editing.
+                  No secondary Admin approval is required. Confirming will stamp <b>Approved</b> and <b>Final Locked</b> on {formatDateIN(selectedDate)} immediately and disable further silent editing.
                 </p>
               </div>
             )}
@@ -3931,7 +3596,7 @@ export function EmployeeAttendancePage({
       <Modal
         open={Boolean(dayDetailsModal)}
         onClose={() => setDayDetailsModal(null)}
-        title={`Attendance Review · ${dayDetailsModal?.date || ''}`}
+        title={`Attendance Review · ${dayDetailsModal?.date ? formatDateIN(dayDetailsModal.date) : ''}`}
         subtitle={dayDetailsModal?.date ? formatLongDateDisplay(dayDetailsModal.date) : ''}
         maxWidth="max-w-4xl"
       >
@@ -4072,7 +3737,7 @@ export function EmployeeAttendancePage({
       <Modal
         open={Boolean(returnModal)}
         onClose={() => setReturnModal(null)}
-        title={`Return Attendance for Correction · ${returnModal?.date || ''}`}
+        title={`Return Attendance for Correction · ${returnModal?.date ? formatDateIN(returnModal.date) : ''}`}
         maxWidth="max-w-md"
       >
         {returnModal && (
@@ -4107,7 +3772,7 @@ export function EmployeeAttendancePage({
       <Modal
         open={Boolean(unlockModal)}
         onClose={() => setUnlockModal(null)}
-        title={`Unlock Final Locked Attendance · ${unlockModal?.date || ''}`}
+        title={`Unlock Final Locked Attendance · ${unlockModal?.date ? formatDateIN(unlockModal.date) : ''}`}
         maxWidth="max-w-md"
       >
         {unlockModal && (
@@ -4245,7 +3910,7 @@ export function EmployeeAttendancePage({
         open={reportsOpen}
         onClose={() => setReportsOpen(false)}
         title="Employee Attendance Reports Center"
-        subtitle={`Period: ${selectedDate} / ${monthLabel} · ${departmentFilter === 'ALL' ? 'All Departments' : departmentFilter}`}
+        subtitle={`Period: ${formatDateIN(selectedDate)} / ${monthLabel} · ${departmentFilter === 'ALL' ? 'All Departments' : departmentFilter}`}
         maxWidth="max-w-5xl"
       >
         <div className="space-y-4 text-xs">
@@ -4381,7 +4046,7 @@ export function EmployeeAttendancePage({
         open={Boolean(inspectedEmp)}
         onClose={() => setInspectEmpId(null)}
         title={inspectedEmp ? `Attendance · ${inspectedEmp.payload?.name || 'Employee'}` : 'Attendance'}
-        subtitle={`${selectedDate} · ${inspectedEmp?.payload?.employeeCode || ''}`}
+        subtitle={`${formatDateIN(selectedDate)} · ${inspectedEmp?.payload?.employeeCode || ''}`}
         maxWidth="max-w-lg"
       >
         {inspectedEmp && draft[inspectedEmp.id] && (
@@ -4424,7 +4089,7 @@ export function EmployeeAttendancePage({
               inspectedSavedDoc.payload.correctionHistory.length > 0 && (
                 <div className="rounded-xl border border-[#24497d] bg-[#081530] p-3 space-y-2">
                   <p className="font-semibold text-cyan-300 flex items-center gap-1.5">
-                    <History className="w-3.5 h-3.5" /> Modification History ({selectedDate})
+                    <History className="w-3.5 h-3.5" /> Modification History ({formatDateIN(selectedDate)})
                   </p>
                   <div className="max-h-36 overflow-y-auto space-y-1.5">
                     {inspectedSavedDoc.payload.correctionHistory
@@ -4478,7 +4143,7 @@ export function EmployeeAttendancePage({
         open={auditModalOpen}
         onClose={() => setAuditModalOpen(false)}
         title="Employee Attendance Audit History"
-        subtitle={`Creation, edits, submissions, finalizations & reopens · ${selectedDate}`}
+        subtitle={`Creation, edits, submissions, finalizations & reopens · ${formatDateIN(selectedDate)}`}
         maxWidth="max-w-2xl"
       >
         {attendanceAuditItems.length === 0 ? (
@@ -4523,7 +4188,7 @@ export function EmployeeAttendancePage({
       <ConfirmDialog
         open={Boolean(pendingDateSwitch)}
         title="Discard Unsaved Attendance Changes?"
-        message={`You have ${dirtyEmployeeIds.length} unsaved attendance change(s) on ${selectedDate}. Switching to ${pendingDateSwitch} will discard unsaved edits.`}
+        message={`You have ${dirtyEmployeeIds.length} unsaved attendance change(s) on ${formatDateIN(selectedDate)}. Switching to ${pendingDateSwitch ? formatDateIN(pendingDateSwitch) : ''} will discard unsaved edits.`}
         confirmLabel="Discard & Switch Date"
         danger
         onConfirm={() => {

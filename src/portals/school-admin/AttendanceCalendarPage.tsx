@@ -7,7 +7,6 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock,
-  Edit3,
   Plus,
   Save,
   Settings2,
@@ -41,7 +40,8 @@ import {
 } from '../../lib/attendanceEngine';
 import { useSchoolModules } from '../../lib/ModuleAccessContext';
 import { PortalSession, SchoolEntityDoc } from '../../lib/types';
-import { ConfirmDialog, Modal, StatusBadge } from '../../components/UiPrimitives';
+import { ConfirmDialog, IndianDateInput, KebabActionMenu, Modal, StatusBadge } from '../../components/UiPrimitives';
+import { formatDateIN } from '../../lib/dateFormat';
 import { AttendanceModuleNav, AttendanceSuitePageId } from './AttendanceModuleNav';
 
 const MONTH_NAMES = [
@@ -846,28 +846,21 @@ export function AttendanceCalendarPage({
                     >
                       <div className="min-w-0">
                         <p className="font-semibold text-white truncate">{h.name}</p>
-                        <p className="text-[11px] text-rose-200 font-mono">{h.date}</p>
+                        <p className="text-[11px] text-rose-200 font-mono">{formatDateIN(h.date)}</p>
                         {h.description && <p className="text-[11px] text-slate-400 truncate">{h.description}</p>}
                       </div>
                       {!readOnly && (
-                        <div className="flex items-center gap-1 shrink-0">
-                          <button
-                            type="button"
-                            onClick={() => openEditHoliday(h)}
-                            className="p-1.5 rounded-lg border border-[#2a528a] text-sky-300 hover:bg-sky-500/15"
-                            title="Edit Holiday"
-                          >
-                            <Edit3 className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setDeleteTarget({ id: h.id, label: `${h.name} (${h.date})`, kind: 'Holiday' })}
-                            className="p-1.5 rounded-lg border border-rose-500/40 text-rose-300 hover:bg-rose-500/15"
-                            title="Delete Holiday"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
+                        <KebabActionMenu
+                          label={`Actions for ${h.name}`}
+                          items={[
+                            { label: 'Edit Holiday', onClick: () => openEditHoliday(h) },
+                            {
+                              label: 'Delete Holiday',
+                              danger: true,
+                              onClick: () => setDeleteTarget({ id: h.id, label: `${h.name} (${formatDateIN(h.date)})`, kind: 'Holiday' }),
+                            },
+                          ]}
+                        />
                       )}
                     </div>
                   ))}
@@ -900,35 +893,27 @@ export function AttendanceCalendarPage({
                       <div className="min-w-0">
                         <p className="font-semibold text-white truncate">{v.name}</p>
                         <p className="text-[11px] text-violet-200 font-mono">
-                          {v.startDate} → {v.endDate}
+                          {formatDateIN(v.startDate)} → {formatDateIN(v.endDate)}
                         </p>
                         {v.description && <p className="text-[11px] text-slate-400 truncate">{v.description}</p>}
                       </div>
                       {!readOnly && (
-                        <div className="flex items-center gap-1 shrink-0">
-                          <button
-                            type="button"
-                            onClick={() => openEditVacation(v)}
-                            className="p-1.5 rounded-lg border border-[#2a528a] text-sky-300 hover:bg-sky-500/15"
-                            title="Edit Vacation"
-                          >
-                            <Edit3 className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setDeleteTarget({
-                                id: v.id,
-                                label: `${v.name} (${v.startDate} to ${v.endDate})`,
-                                kind: 'Vacation',
-                              })
-                            }
-                            className="p-1.5 rounded-lg border border-rose-500/40 text-rose-300 hover:bg-rose-500/15"
-                            title="Delete Vacation"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
+                        <KebabActionMenu
+                          label={`Actions for ${v.name}`}
+                          items={[
+                            { label: 'Edit Vacation', onClick: () => openEditVacation(v) },
+                            {
+                              label: 'Delete Vacation',
+                              danger: true,
+                              onClick: () =>
+                                setDeleteTarget({
+                                  id: v.id,
+                                  label: `${v.name} (${formatDateIN(v.startDate)} to ${formatDateIN(v.endDate)})`,
+                                  kind: 'Vacation',
+                                }),
+                            },
+                          ]}
+                        />
                       )}
                     </div>
                   ))}
@@ -962,30 +947,26 @@ export function AttendanceCalendarPage({
                     <div key={sp.id} className="rounded-xl border border-amber-400/45 bg-amber-500/10 p-2.5 flex items-center justify-between gap-2 text-xs">
                       <div className="min-w-0">
                         <p className="font-semibold text-white truncate">{sp.name}</p>
-                        <p className="text-[11px] text-amber-200 font-mono">{sp.date}</p>
+                        <p className="text-[11px] text-amber-200 font-mono">{formatDateIN(sp.date)}</p>
                         {sp.description && <p className="text-[11px] text-slate-400 truncate">{sp.description}</p>}
                       </div>
                       {!readOnly && (
-                        <div className="flex items-center gap-1 shrink-0">
-                          <button
-                            type="button"
-                            onClick={() => openEditSpecialWorkingDay(sp)}
-                            className="p-1.5 rounded-lg border border-[#2a528a] text-sky-300 hover:bg-sky-500/15"
-                            title="Edit Special Working Day"
-                          >
-                            <Edit3 className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setDeleteTarget({ id: sp.id, label: `${sp.name} (${sp.date})`, kind: 'Special Working Day' })
-                            }
-                            className="p-1.5 rounded-lg border border-rose-500/40 text-rose-300 hover:bg-rose-500/15"
-                            title="Delete Special Working Day"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
+                        <KebabActionMenu
+                          label={`Actions for ${sp.name}`}
+                          items={[
+                            { label: 'Edit Special Working Day', onClick: () => openEditSpecialWorkingDay(sp) },
+                            {
+                              label: 'Delete Special Working Day',
+                              danger: true,
+                              onClick: () =>
+                                setDeleteTarget({
+                                  id: sp.id,
+                                  label: `${sp.name} (${formatDateIN(sp.date)})`,
+                                  kind: 'Special Working Day',
+                                }),
+                            },
+                          ]}
+                        />
                       )}
                     </div>
                   ))}
@@ -1372,7 +1353,7 @@ export function AttendanceCalendarPage({
       <Modal
         open={Boolean(dayInspect)}
         onClose={() => setDayInspect(null)}
-        title={dayInspect ? `Date Details · ${dayInspect.date}` : 'Date Details'}
+        title={dayInspect ? `Date Details · ${formatDateIN(dayInspect.date)}` : 'Date Details'}
         maxWidth="max-w-md"
       >
         {dayInspect && (
@@ -1410,7 +1391,7 @@ export function AttendanceCalendarPage({
                       }}
                       className="erp-btn-secondary flex-1 text-xs"
                     >
-                      <Edit3 className="w-3.5 h-3.5" /> Edit Holiday
+                      Edit Holiday
                     </button>
                     <button
                       type="button"
@@ -1436,7 +1417,7 @@ export function AttendanceCalendarPage({
                     }}
                     className="erp-btn-secondary w-full text-xs"
                   >
-                    <CalendarPlus className="w-3.5 h-3.5 text-rose-300" /> Add Holiday on {dayInspect.date}
+                    <CalendarPlus className="w-3.5 h-3.5 text-rose-300" /> Add Holiday on {formatDateIN(dayInspect.date)}
                   </button>
                 )}
 
@@ -1451,7 +1432,7 @@ export function AttendanceCalendarPage({
                       }}
                       className="erp-btn-secondary flex-1 text-xs"
                     >
-                      <Edit3 className="w-3.5 h-3.5" /> Edit Special Working Day
+                      Edit Special Working Day
                     </button>
                     <button
                       type="button"
@@ -1492,7 +1473,7 @@ export function AttendanceCalendarPage({
                       }}
                       className="erp-btn-secondary flex-1 text-xs"
                     >
-                      <Edit3 className="w-3.5 h-3.5" /> Edit Vacation
+                      Edit Vacation
                     </button>
                     <button
                       type="button"
@@ -1535,12 +1516,11 @@ export function AttendanceCalendarPage({
           </div>
           <div>
             <label className="text-slate-300 block mb-1">Holiday Date *</label>
-            <input
-              type="date"
+            <IndianDateInput
               required
-              className="erp-input text-sm"
+              className="text-sm"
               value={holidayForm.date}
-              onChange={(e) => setHolidayForm((p) => ({ ...p, date: e.target.value }))}
+              onChange={(val) => setHolidayForm((p) => ({ ...p, date: val }))}
             />
           </div>
           <div>
@@ -1584,22 +1564,20 @@ export function AttendanceCalendarPage({
           <div className="grid grid-cols-2 gap-2.5">
             <div>
               <label className="text-slate-300 block mb-1">Start Date *</label>
-              <input
-                type="date"
+              <IndianDateInput
                 required
-                className="erp-input text-sm"
+                className="text-sm"
                 value={vacationForm.startDate}
-                onChange={(e) => setVacationForm((p) => ({ ...p, startDate: e.target.value }))}
+                onChange={(val) => setVacationForm((p) => ({ ...p, startDate: val }))}
               />
             </div>
             <div>
               <label className="text-slate-300 block mb-1">End Date *</label>
-              <input
-                type="date"
+              <IndianDateInput
                 required
-                className="erp-input text-sm"
+                className="text-sm"
                 value={vacationForm.endDate}
-                onChange={(e) => setVacationForm((p) => ({ ...p, endDate: e.target.value }))}
+                onChange={(val) => setVacationForm((p) => ({ ...p, endDate: val }))}
               />
             </div>
           </div>
@@ -1643,12 +1621,11 @@ export function AttendanceCalendarPage({
           </div>
           <div>
             <label className="text-slate-300 block mb-1">Date *</label>
-            <input
-              type="date"
+            <IndianDateInput
               required
-              className="erp-input text-sm"
+              className="text-sm"
               value={specialForm.date}
-              onChange={(e) => setSpecialForm((p) => ({ ...p, date: e.target.value }))}
+              onChange={(val) => setSpecialForm((p) => ({ ...p, date: val }))}
             />
           </div>
           <div>

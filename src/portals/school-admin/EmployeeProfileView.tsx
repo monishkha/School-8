@@ -38,7 +38,8 @@ import {
   updateEmployeeLifecycleStatus,
 } from '../../lib/erpDb';
 import { generatePayslipPdf } from '../../lib/exports';
-import { formatMoney, Modal, StatusBadge } from '../../components/UiPrimitives';
+import { formatDateIN } from '../../lib/dateFormat';
+import { formatMoney, IndianDateInput, Modal, StatusBadge } from '../../components/UiPrimitives';
 import { SalaryComponentsEditor } from '../../components/SalaryComponentField';
 import { EmployeeDocumentsTab } from './EmployeeDocumentsTab';
 
@@ -386,7 +387,7 @@ export function EmployeeProfileView({
             </div>
             <div>
               <dt className="text-slate-400">Date of Birth</dt>
-              <dd className="text-white font-medium">{sp.dob || '—'}</dd>
+              <dd className="text-white font-medium">{formatDateIN(sp.dob)}</dd>
             </div>
             <div>
               <dt className="text-slate-400">Gender / Blood Group</dt>
@@ -450,7 +451,7 @@ export function EmployeeProfileView({
             </div>
             <div>
               <dt className="text-slate-400">Joining Date</dt>
-              <dd className="text-white font-medium">{sp.joiningDate || '—'}</dd>
+              <dd className="text-white font-medium">{formatDateIN(sp.joiningDate)}</dd>
             </div>
             <div>
               <dt className="text-slate-400">Reporting Manager</dt>
@@ -913,11 +914,10 @@ export function EmployeeProfileView({
             </div>
             <div>
               <label className="text-xs text-slate-300 mb-1 block">Effective From</label>
-              <input
-                type="date"
-                className="erp-input text-sm"
+              <IndianDateInput
+                className="text-sm"
                 value={revForm.effectiveFrom}
-                onChange={(e) => setRevForm({ ...revForm, effectiveFrom: e.target.value })}
+                onChange={(val) => setRevForm({ ...revForm, effectiveFrom: val })}
               />
             </div>
           </div>

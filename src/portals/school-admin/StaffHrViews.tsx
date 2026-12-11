@@ -8,10 +8,8 @@ import {
   ClipboardPaste,
   Clock3,
   Copy,
-  Edit3,
   Eye,
   EyeOff,
-  KeyRound,
   Network,
   Plus,
   Shield,
@@ -19,7 +17,6 @@ import {
   Trash2,
   TrendingUp,
   UserCheck,
-  UserMinus,
   X,
 } from 'lucide-react';
 import {
@@ -62,6 +59,7 @@ import {
   getRoleRequiredModules,
   isModuleEnabledInList,
 } from '../../lib/moduleCatalog';
+import { formatDateIN } from '../../lib/dateFormat';
 import {
   AttachmentGalleryModal,
   ClearFiltersButton,
@@ -69,6 +67,8 @@ import {
   DataTable,
   FilterSelect,
   formatMoney,
+  IndianDateInput,
+  KebabActionMenu,
   Modal,
   StatusBadge,
 } from '../../components/UiPrimitives';
@@ -598,7 +598,9 @@ export function StaffView({
                       {r.payload?.email && (
                         <button
                           type="button"
-                          onClick={async () => {
+                          data-no-row-click="true"
+                          onClick={async (e) => {
+                            e.stopPropagation();
                             if (await copyTextToClipboard(String(r.payload.email))) {
                               notify(`Copied ${r.payload.email}`);
                             }
@@ -609,11 +611,14 @@ export function StaffView({
                           <Copy className="w-3 h-3" />
                         </button>
                       )}
-                      <span>· {r.payload?.employeeCode}</span>
                       {docCount > 0 && (
                         <button
                           type="button"
-                          onClick={() => openProfile(r)}
+                          data-no-row-click="true"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            openProfile(r);
+                          }}
                           className="ml-1 text-cyan-300 underline"
                         >
                           {docCount} doc(s)
@@ -685,54 +690,37 @@ export function StaffView({
             key: 'actions',
             header: 'Actions',
             render: (r) => (
-              <div className="flex flex-wrap gap-1.5 justify-end md:justify-start">
-                <button type="button" onClick={() => openProfile(r)} className="p-1.5 rounded-lg border border-cyan-500/40 text-cyan-300 hover:bg-cyan-500/15" title="View Employee Profile">
-                  <Eye className="w-3.5 h-3.5" />
-                </button>
-                <button type="button" onClick={() => openEdit(r)} className="p-1.5 rounded-lg border border-[#2a528a] text-sky-300" title="Edit employee">
-                  <Edit3 className="w-3.5 h-3.5" />
-                </button>
-                {canManageSalary && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSalaryTarget(r);
-                      setNewSalary(String(r.payload?.basicSalary || 0));
-                    }}
-                    className="p-1.5 rounded-lg border border-[#2a528a] text-emerald-300"
-                    title="Quick salary revision"
-                  >
-                    <TrendingUp className="w-3.5 h-3.5" />
-                  </button>
-                )}
-                {canAdminResetPassword && (
-                  <button
-                    type="button"
-                    onClick={() => setResetTarget(r)}
-                    className="p-1.5 rounded-lg border border-[#2a528a] text-amber-300"
-                    title="Reset credentials"
-                  >
-                    <KeyRound className="w-3.5 h-3.5" />
-                  </button>
-                )}
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => toggleActive(r)}
-                  className="p-1.5 rounded-lg border border-[#2a528a] text-violet-300"
-                  title={r.status === 'ACTIVE' ? 'Deactivate' : 'Activate'}
-                >
-                  {r.status === 'ACTIVE' ? <UserMinus className="w-3.5 h-3.5" /> : <UserCheck className="w-3.5 h-3.5" />}
-                </button>
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => setDelStaff(r)}
-                  className="p-1.5 rounded-lg border border-rose-500/40 text-rose-300 hover:bg-rose-500/15"
-                  title="Delete staff"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                </button>
+              <div className="flex justify-end md:justify-start">
+                <KebabActionMenu
+                  label={`Actions for ${r.payload?.name || 'staff member'}`}
+                  items={[
+                    { label: 'View Profile', onClick: () => openProfile(r) },
+                    { label: 'Edit Employee', onClick: () => openEdit(r) },
+                    ...(canManageSalary
+                      ? [
+                          {
+                            label: 'Salary Revision',
+                            onClick: () => {
+                              setSalaryTarget(r);
+                              setNewSalary(String(r.payload?.basicSalary || 0));
+                            },
+                          },
+                        ]
+                      : []),
+                    ...(canAdminResetPassword
+                      ? [{ label: 'Reset Portal Password', onClick: () => setResetTarget(r) }]
+                      : []),
+                    {
+                      label: r.status === 'ACTIVE' ? 'Deactivate Staff' : 'Activate Staff',
+                      onClick: () => toggleActive(r),
+                    },
+                    {
+                      label: 'Delete Staff',
+                      danger: true,
+                      onClick: () => setDelStaff(r),
+                    },
+                  ]}
+                />
               </div>
             ),
           },
@@ -922,7 +910,7 @@ export function RolesMatrixView({
   authUser: User;
   notify: (msg: string, type?: 'success' | 'error') => void;
 }) {
-  const { enabledModules } = useSchoolModules();
+  const { enabledModules, refreshEntitlements } = useSchoolModules();
   const [roles, setRoles] = useState<Array<SchoolEntityDoc<any>>>([]);
   const [members, setMembers] = useState<Array<SchoolEntityDoc<SchoolMember>>>([]);
   const [selectedRole, setSelectedRole] = useState<SchoolEntityDoc<any> | null>(null);
@@ -945,6 +933,15 @@ export function RolesMatrixView({
     () => ERP_MODULES.filter((m) => isModuleEnabledInList(enabledModules, m.key)),
     [enabledModules],
   );
+  const matrixManagedPermSet = useMemo(() => {
+    const set = new Set<string>();
+    for (const mod of enabledErpModules) {
+      for (const act of mod.actions) {
+        set.add(`${mod.key}.${act}`);
+      }
+    }
+    return set;
+  }, [enabledErpModules]);
   const availablePermissionCatalog = useMemo(
     () => getAvailablePermissionCatalog(enabledModules),
     [enabledModules],
@@ -957,6 +954,7 @@ export function RolesMatrixView({
     () => filterRolesByEnabledModules(roles, enabledModules),
     [roles, enabledModules],
   );
+  const isProtectedAdminRole = String(selectedRole?.payload?.key || '').trim().toLowerCase() === 'school_admin';
 
   function extractErrorMsg(err: any, fallback: string): string {
     const raw = err?.message || fallback;
@@ -977,9 +975,11 @@ export function RolesMatrixView({
       ]);
       setRoles(rList);
       setMembers(mList);
+      const firstEditable = rList.find((r) => String(r.payload?.key || '').trim().toLowerCase() !== 'school_admin');
       const target =
         (preserveId && rList.find((r) => r.id === preserveId)) ||
         (selectedRole && rList.find((r) => r.id === selectedRole.id)) ||
+        firstEditable ||
         rList[0] ||
         null;
       if (target) {
@@ -999,7 +999,11 @@ export function RolesMatrixView({
     setRoleName(roleDoc.payload?.name || '');
     setRoleDesc(roleDoc.payload?.description || '');
     setMatrix(filterPermissionMatrixByEnabledModules(JSON.parse(JSON.stringify(roleDoc.payload?.matrix || {})), enabledModules));
-    setGranularPerms(filterPermissionsByEnabledModules(Array.isArray(roleDoc.payload?.permissions) ? roleDoc.payload.permissions : [], enabledModules));
+    const filteredPerms = filterPermissionsByEnabledModules(
+      Array.isArray(roleDoc.payload?.permissions) ? roleDoc.payload.permissions : [],
+      enabledModules,
+    );
+    setGranularPerms(filteredPerms.filter((p) => !matrixManagedPermSet.has(p)));
   }
 
   function openCreateRoleModal() {
@@ -1058,9 +1062,11 @@ export function RolesMatrixView({
   function bulkSetMatrix(
     setter: React.Dispatch<React.SetStateAction<ModulePermissionMap>>,
     mode: 'all' | 'view_only' | 'clear',
+    granularSetter?: React.Dispatch<React.SetStateAction<string[]>>,
   ) {
     if (mode === 'clear') {
       setter({});
+      granularSetter?.([]);
       return;
     }
     const next: ModulePermissionMap = {};
@@ -1071,6 +1077,18 @@ export function RolesMatrixView({
       }
     }
     setter(next);
+  }
+
+  function toggleGranularToken(perm: string) {
+    if (matrixManagedPermSet.has(perm)) {
+      const dotIdx = perm.lastIndexOf('.');
+      const modKey = perm.slice(0, dotIdx);
+      const act = perm.slice(dotIdx + 1) as PermissionAction;
+      togglePerm(setMatrix, modKey, act);
+      setGranularPerms((prev) => prev.filter((p) => p !== perm));
+      return;
+    }
+    setGranularPerms((prev) => (prev.includes(perm) ? prev.filter((p) => p !== perm) : [...prev, perm]));
   }
 
   async function handleCreateRole(e: React.FormEvent) {
@@ -1129,14 +1147,21 @@ export function RolesMatrixView({
   async function saveSelectedRole(e: React.FormEvent) {
     e.preventDefault();
     if (!selectedRole || !roleName.trim()) return;
+    if (isProtectedAdminRole) {
+      notify('Primary School Admin role always keeps full access and cannot be modified.', 'error');
+      return;
+    }
     setBusy(true);
     try {
       const sanitizedMatrix = filterPermissionMatrixByEnabledModules(matrix, enabledModules);
+      const extraGranular = granularPerms.filter((p) => !matrixManagedPermSet.has(p));
       const permissions = filterPermissionsByEnabledModules(
-        Array.from(new Set([...flattenPermissionMatrix(sanitizedMatrix), ...granularPerms])),
+        Array.from(new Set([...flattenPermissionMatrix(sanitizedMatrix), ...extraGranular])),
         enabledModules,
       );
-      const roleKey = selectedRole.payload?.key || roleName.trim().toLowerCase().replace(/[^a-z0-9]+/g, '_');
+      const roleKey = String(
+        selectedRole.payload?.key || roleName.trim().toLowerCase().replace(/[^a-z0-9]+/g, '_'),
+      ).toLowerCase();
 
       await updateSchoolRecord({
         schoolId: session.schoolId,
@@ -1153,7 +1178,7 @@ export function RolesMatrixView({
         actorName: session.name,
       });
 
-      for (const mem of members.filter((m) => m.payload?.roleKey === roleKey)) {
+      for (const mem of members.filter((m) => String(m.payload?.roleKey || '').trim().toLowerCase() === roleKey)) {
         await updateSchoolRecord({
           schoolId: session.schoolId,
           subcollection: 'members',
@@ -1161,12 +1186,12 @@ export function RolesMatrixView({
           payloadPatch: {
             roleName: roleName.trim(),
             permissionMatrix: sanitizedMatrix,
-            permissions: roleKey === 'school_admin' ? ['*', ...permissions] : permissions,
+            permissions,
           },
           authUser,
         });
       }
-      await load(selectedRole.id);
+      await Promise.all([load(selectedRole.id), refreshEntitlements()]);
       notify(`Role "${roleName}" saved & synced to assigned staff.`);
     } catch (err: any) {
       notify(extractErrorMsg(err, 'Unable to update role permissions.'), 'error');
@@ -1210,7 +1235,9 @@ export function RolesMatrixView({
         <div className="space-y-2 max-h-[540px] overflow-y-auto pr-1">
           {visibleRoles.map((r) => {
             const active = selectedRole?.id === r.id;
-            const userCount = members.filter((m) => m.payload?.roleKey === r.payload?.key).length;
+            const rKey = String(r.payload?.key || '').trim().toLowerCase();
+            const isPrimaryAdmin = rKey === 'school_admin';
+            const userCount = members.filter((m) => String(m.payload?.roleKey || '').trim().toLowerCase() === rKey).length;
             const permCount = filterPermissionsByEnabledModules(r.payload?.permissions || [], enabledModules).length;
             return (
               <div
@@ -1228,8 +1255,8 @@ export function RolesMatrixView({
                 </div>
                 <p className="text-xs text-slate-400 mt-0.5 line-clamp-1">{r.payload?.description || 'Custom permission profile'}</p>
                 <div className="flex items-center justify-between mt-1.5 text-[10px] text-slate-400">
-                  <span className="font-mono">{r.payload?.key}</span>
-                  <span>{permCount} active permissions</span>
+                  <span>{isPrimaryAdmin ? 'Protected Primary Role' : r.payload?.isSystem ? 'System Role' : 'Custom Role'}</span>
+                  <span>{isPrimaryAdmin ? 'Full School Access' : `${permCount} active permissions`}</span>
                 </div>
               </div>
             );
@@ -1243,39 +1270,50 @@ export function RolesMatrixView({
             <p className="text-[10px] font-bold uppercase tracking-widest text-cyan-400">Permission Matrix</p>
             <h3 className="text-base font-bold text-white">{roleName || 'Select a role'}</h3>
           </div>
-          <div className="flex flex-wrap gap-2">
-            <button type="button" onClick={() => bulkSetMatrix(setMatrix, 'view_only')} className="erp-btn-secondary text-[11px] !py-1.5 !px-2.5">
-              View All
-            </button>
-            <button type="button" onClick={() => bulkSetMatrix(setMatrix, 'all')} className="erp-btn-secondary text-[11px] !py-1.5 !px-2.5">
-              <CheckSquare className="w-3.5 h-3.5" /> Grant All
-            </button>
-            <button type="button" onClick={() => bulkSetMatrix(setMatrix, 'clear')} className="erp-btn-secondary text-[11px] !py-1.5 !px-2.5">
-              Clear
-            </button>
-            {selectedRole && !selectedRole.payload?.isSystem && (
-              <button
-                type="button"
-                onClick={() => setDelRole(selectedRole)}
-                className="px-3 py-1.5 rounded-xl border border-rose-500/40 text-rose-300 text-xs hover:bg-rose-500/20"
-              >
-                <Trash2 className="w-3.5 h-3.5 inline mr-1" /> Delete
+          {!isProtectedAdminRole && (
+            <div className="flex flex-wrap gap-2">
+              <button type="button" onClick={() => bulkSetMatrix(setMatrix, 'view_only')} className="erp-btn-secondary text-[11px] !py-1.5 !px-2.5">
+                View All
               </button>
-            )}
-            <button type="submit" disabled={busy || !selectedRole} className="erp-btn-primary text-xs">
-              <Check className="w-4 h-4" /> {busy ? 'Saving…' : 'Save Matrix'}
-            </button>
-          </div>
+              <button type="button" onClick={() => bulkSetMatrix(setMatrix, 'all')} className="erp-btn-secondary text-[11px] !py-1.5 !px-2.5">
+                <CheckSquare className="w-3.5 h-3.5" /> Grant All
+              </button>
+              <button type="button" onClick={() => bulkSetMatrix(setMatrix, 'clear', setGranularPerms)} className="erp-btn-secondary text-[11px] !py-1.5 !px-2.5">
+                Clear
+              </button>
+              {selectedRole && !selectedRole.payload?.isSystem && (
+                <button
+                  type="button"
+                  onClick={() => setDelRole(selectedRole)}
+                  className="px-3 py-1.5 rounded-xl border border-rose-500/40 text-rose-300 text-xs hover:bg-rose-500/20"
+                >
+                  <Trash2 className="w-3.5 h-3.5 inline mr-1" /> Delete
+                </button>
+              )}
+              <button type="submit" disabled={busy || !selectedRole} className="erp-btn-primary text-xs">
+                <Check className="w-4 h-4" /> {busy ? 'Saving…' : 'Save Matrix'}
+              </button>
+            </div>
+          )}
         </div>
+
+        {isProtectedAdminRole && (
+          <div className="rounded-xl border border-amber-400/45 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-200 flex items-center gap-2">
+            <Shield className="w-4 h-4 text-amber-300 shrink-0" />
+            <span>
+              <b>Protected School Admin Role:</b> School Admin always keeps full access to every enabled module and cannot be restricted, edited, or deleted. Select or create another role to configure staff permissions.
+            </span>
+          </div>
+        )}
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <label className="text-xs text-slate-300 space-y-1">
             <span>Role Name *</span>
-            <input className="erp-input" required value={roleName} onChange={(e) => setRoleName(e.target.value)} />
+            <input className="erp-input" required disabled={isProtectedAdminRole} value={roleName} onChange={(e) => setRoleName(e.target.value)} />
           </label>
           <label className="text-xs text-slate-300 space-y-1">
             <span>Description</span>
-            <input className="erp-input" placeholder="Role scope & responsibilities" value={roleDesc} onChange={(e) => setRoleDesc(e.target.value)} />
+            <input className="erp-input" disabled={isProtectedAdminRole} placeholder="Role scope & responsibilities" value={roleDesc} onChange={(e) => setRoleDesc(e.target.value)} />
           </label>
         </div>
 
@@ -1292,7 +1330,7 @@ export function RolesMatrixView({
             </thead>
             <tbody className="divide-y divide-[#173059] bg-[#07132b]/70">
               {enabledErpModules.map((mod) => {
-                const rowAllChecked = mod.actions.every((a) => Boolean(matrix[mod.key]?.[a]));
+                const rowAllChecked = isProtectedAdminRole || mod.actions.every((a) => Boolean(matrix[mod.key]?.[a]));
                 return (
                   <tr key={mod.key} className="hover:bg-[#0e2349]/60">
                     <td className="px-3 py-2.5">
@@ -1302,9 +1340,10 @@ export function RolesMatrixView({
                     <td className="px-2 py-2.5 text-center">
                       <input
                         type="checkbox"
+                        disabled={isProtectedAdminRole}
                         checked={rowAllChecked}
                         onChange={() => toggleModuleAll(setMatrix, mod.key, mod.actions)}
-                        className="w-4 h-4 accent-violet-400 cursor-pointer"
+                        className={`w-4 h-4 accent-violet-400 ${isProtectedAdminRole ? 'cursor-not-allowed opacity-70' : 'cursor-pointer'}`}
                         aria-label={`Toggle all ${mod.label}`}
                       />
                     </td>
@@ -1313,9 +1352,10 @@ export function RolesMatrixView({
                         {mod.actions.includes(act) ? (
                           <input
                             type="checkbox"
-                            checked={Boolean(matrix[mod.key]?.[act])}
+                            disabled={isProtectedAdminRole}
+                            checked={isProtectedAdminRole ? true : Boolean(matrix[mod.key]?.[act])}
                             onChange={() => togglePerm(setMatrix, mod.key, act)}
-                            className="w-4 h-4 accent-cyan-400 cursor-pointer"
+                            className={`w-4 h-4 accent-cyan-400 ${isProtectedAdminRole ? 'cursor-not-allowed opacity-70' : 'cursor-pointer'}`}
                             aria-label={`${mod.label} ${act}`}
                           />
                         ) : (
@@ -1337,21 +1377,18 @@ export function RolesMatrixView({
             <div className="flex flex-wrap gap-1.5 max-h-40 overflow-y-auto">
               {availablePermissionCatalog.flatMap((cat) =>
                 cat.permissions.map((perm) => {
-                  const active = granularPerms.includes(perm) || flattenPermissionMatrix(matrix).includes(perm);
+                  const active = isProtectedAdminRole || granularPerms.includes(perm) || flattenPermissionMatrix(matrix).includes(perm);
                   return (
                     <button
                       key={perm}
                       type="button"
-                      onClick={() =>
-                        setGranularPerms((prev) =>
-                          prev.includes(perm) ? prev.filter((p) => p !== perm) : [...prev, perm],
-                        )
-                      }
+                      disabled={isProtectedAdminRole}
+                      onClick={() => toggleGranularToken(perm)}
                       className={`px-2 py-1 rounded-lg border text-[10px] font-mono transition ${
                         active
                           ? 'border-cyan-400 bg-cyan-500/20 text-cyan-100'
                           : 'border-[#214175] bg-[#081530] text-slate-400 hover:text-white'
-                      }`}
+                      } ${isProtectedAdminRole ? 'cursor-not-allowed opacity-75' : 'cursor-pointer'}`}
                     >
                       {perm}
                     </button>
@@ -1739,32 +1776,28 @@ export function DepartmentsView({
               key: 'act',
               header: 'Actions',
               render: (r) => (
-                <div className="flex gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEditing(r);
-                      setForm({
-                        name: r.payload?.name || '',
-                        code: r.payload?.code || '',
-                        budget: String(r.payload?.budget ?? 50000),
-                        headStaffId: r.payload?.headStaffId || '',
-                      });
-                    }}
-                    className="p-1.5 rounded-lg border border-[#2a528a] text-sky-300"
-                    title="Edit Department"
-                  >
-                    <Edit3 className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setDelDept(r)}
-                    className="p-1.5 rounded-lg border border-rose-500/40 text-rose-300 hover:bg-rose-500/15"
-                    title="Delete Department"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
-                </div>
+                <KebabActionMenu
+                  label={`Actions for ${r.payload?.name || 'department'}`}
+                  items={[
+                    {
+                      label: 'Edit Department',
+                      onClick: () => {
+                        setEditing(r);
+                        setForm({
+                          name: r.payload?.name || '',
+                          code: r.payload?.code || '',
+                          budget: String(r.payload?.budget ?? 50000),
+                          headStaffId: r.payload?.headStaffId || '',
+                        });
+                      },
+                    },
+                    {
+                      label: 'Delete Department',
+                      danger: true,
+                      onClick: () => setDelDept(r),
+                    },
+                  ]}
+                />
               ),
             },
           ]}
@@ -2048,7 +2081,7 @@ export function LeaveHrView({
       }
       setSubForm({ ...subForm, subjectName: '', notes: '' });
       await load();
-      notify(`Substitute ${subT?.payload?.name} assigned to ${className} for ${subForm.date}.`);
+      notify(`Substitute ${subT?.payload?.name} assigned to ${className} for ${formatDateIN(subForm.date)}.`);
     } catch (err: any) {
       notify(err?.message || 'Unable to assign substitute teacher.', 'error');
     } finally {
@@ -2190,7 +2223,7 @@ export function LeaveHrView({
             columns={[
               { key: 'staff', header: 'Staff / Teacher', render: (r) => <b>{r.payload?.staffName}</b> },
               { key: 'type', header: 'Type', render: (r) => r.payload?.leaveType },
-              { key: 'dates', header: 'Dates', render: (r) => `${r.payload?.fromDate} → ${r.payload?.toDate}` },
+              { key: 'dates', header: 'Dates', render: (r) => `${formatDateIN(r.payload?.fromDate)} → ${formatDateIN(r.payload?.toDate)}` },
               {
                 key: 'reason',
                 header: 'Reason Submitted',
@@ -2201,27 +2234,21 @@ export function LeaveHrView({
                 key: 'act',
                 header: 'Actions',
                 render: (r) => (
-                  <div className="flex flex-wrap gap-1.5">
-                    {r.status === 'PENDING' ? (
-                      <>
-                        <button type="button" disabled={busy} onClick={() => reviewLeave(r, 'APPROVED')} className="erp-btn-primary text-[11px] !py-1 !px-2.5">
-                          Approve
-                        </button>
-                        <button type="button" disabled={busy} onClick={() => reviewLeave(r, 'REJECTED')} className="px-2.5 py-1 rounded-lg bg-rose-500/20 text-rose-300 text-[11px]">
-                          Reject
-                        </button>
-                      </>
-                    ) : (
-                      <span className="text-xs text-slate-400">By {r.payload?.reviewedBy || 'HR'}</span>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => prefillSubstituteForTeacher(r.payload?.staffId || '', r.payload?.staffName, r.payload?.fromDate)}
-                      className="erp-btn-secondary text-[11px] !py-1 !px-2"
-                    >
-                      Assign Sub
-                    </button>
-                  </div>
+                  <KebabActionMenu
+                    label={`Actions for ${r.payload?.staffName || 'leave'}`}
+                    items={[
+                      ...(r.status === 'PENDING'
+                        ? [
+                            { label: 'Approve Leave', onClick: () => reviewLeave(r, 'APPROVED') },
+                            { label: 'Reject Leave', danger: true, onClick: () => reviewLeave(r, 'REJECTED') },
+                          ]
+                        : []),
+                      {
+                        label: 'Assign Substitute Teacher',
+                        onClick: () => prefillSubstituteForTeacher(r.payload?.staffId || '', r.payload?.staffName, r.payload?.fromDate),
+                      },
+                    ]}
+                  />
                 ),
               },
             ]}
@@ -2251,7 +2278,7 @@ export function LeaveHrView({
                   </button>
                 ))}
               </div>
-              <input type="date" className="erp-input w-full sm:!w-auto" value={attDate} onChange={(e) => setAttDate(e.target.value)} />
+              <IndianDateInput className="w-full sm:!w-[175px]" value={attDate} onChange={setAttDate} ariaLabel="Attendance date" />
             </div>
           </div>
           <DataTable
@@ -2271,7 +2298,7 @@ export function LeaveHrView({
               },
               {
                 key: 'log',
-                header: `Status (${attDate})`,
+                header: `Status (${formatDateIN(attDate)})`,
                 render: (r) => {
                   const rec = staffAtt.find((a) => a.payload?.staffId === r.id && a.payload?.date === attDate);
                   return rec ? (
@@ -2302,33 +2329,32 @@ export function LeaveHrView({
                   const isAbsentOrLeave = rec && ['absent', 'leave'].includes(String(rec.payload?.status || '').toLowerCase());
                   const isTeacher = r.payload?.roleKey === 'teacher' || r.payload?.isTeacher;
                   return (
-                    <div className="flex flex-wrap gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setCheckinModal(r);
-                          setAttForm({
-                            status: rec?.payload?.status || 'present',
-                            checkInTime: rec?.payload?.checkInTime || '08:30',
-                            checkOutTime: rec?.payload?.checkOutTime || '15:30',
-                            overtimeHours: String(rec?.payload?.overtimeHours || 0),
-                            remarks: rec?.payload?.remarks || '',
-                          });
-                        }}
-                        className="erp-btn-primary text-[11px] !py-1 !px-2.5"
-                      >
-                        Check-In / Out
-                      </button>
-                      {isTeacher && isAbsentOrLeave && (
-                        <button
-                          type="button"
-                          onClick={() => prefillSubstituteForTeacher(r.id, r.payload?.name, attDate)}
-                          className="px-2.5 py-1 rounded-lg bg-amber-500/20 border border-amber-400/40 text-amber-200 text-[11px]"
-                        >
-                          Assign Substitute
-                        </button>
-                      )}
-                    </div>
+                    <KebabActionMenu
+                      label={`Actions for ${r.payload?.name || 'staff'}`}
+                      items={[
+                        {
+                          label: 'Mark Check-In / Out',
+                          onClick: () => {
+                            setCheckinModal(r);
+                            setAttForm({
+                              status: rec?.payload?.status || 'present',
+                              checkInTime: rec?.payload?.checkInTime || '08:30',
+                              checkOutTime: rec?.payload?.checkOutTime || '15:30',
+                              overtimeHours: String(rec?.payload?.overtimeHours || 0),
+                              remarks: rec?.payload?.remarks || '',
+                            });
+                          },
+                        },
+                        ...(isTeacher && isAbsentOrLeave
+                          ? [
+                              {
+                                label: 'Assign Substitute',
+                                onClick: () => prefillSubstituteForTeacher(r.id, r.payload?.name, attDate),
+                              },
+                            ]
+                          : []),
+                      ]}
+                    />
                   );
                 },
               },
@@ -2342,7 +2368,7 @@ export function LeaveHrView({
           <form onSubmit={assignSubstitute} className="erp-glass rounded-2xl p-4 sm:p-5 lg:col-span-4 space-y-3 h-fit">
             <h3 className="text-base font-bold text-white">Assign Substitute Teacher</h3>
             <p className="text-xs text-slate-400">When a teacher is absent or on leave, assign a cover teacher to handle their class attendance &amp; periods.</p>
-            <input type="date" className="erp-input" required value={subForm.date} onChange={(e) => setSubForm({ ...subForm, date: e.target.value })} />
+            <IndianDateInput required value={subForm.date} onChange={(val) => setSubForm({ ...subForm, date: val })} />
             <select className="erp-input" required value={subForm.absentTeacherId} onChange={(e) => setSubForm({ ...subForm, absentTeacherId: e.target.value })}>
               <option value="">Absent Teacher *</option>
               {teachers.map((t) => (
@@ -2375,12 +2401,11 @@ export function LeaveHrView({
                 <>
                   <label className="inline-flex items-center gap-1.5 text-xs text-slate-300">
                     <span className="text-[11px] text-slate-400">Date:</span>
-                    <input
-                      type="date"
-                      aria-label="Filter substitute assignments by date"
+                    <IndianDateInput
+                      ariaLabel="Filter substitute assignments by date"
                       value={subDateFilter}
-                      onChange={(e) => setSubDateFilter(e.target.value)}
-                      className="h-9 rounded-xl border border-[#24497d] bg-[#081530] px-2.5 text-xs text-slate-200 focus:outline-none focus:border-cyan-400"
+                      onChange={setSubDateFilter}
+                      className="!w-[165px]"
                     />
                   </label>
                   <ClearFiltersButton
@@ -2390,23 +2415,21 @@ export function LeaveHrView({
                 </>
               }
               columns={[
-                { key: 'date', header: 'Date', render: (r) => <span className="font-mono text-cyan-300">{r.payload?.date}</span> },
+                { key: 'date', header: 'Date', render: (r) => <span className="font-mono text-cyan-300">{formatDateIN(r.payload?.date)}</span> },
                 { key: 'cls', header: 'Class', render: (r) => <b>{r.payload?.className}</b> },
                 { key: 'abs', header: 'Absent Teacher', render: (r) => r.payload?.absentTeacherName },
                 { key: 'sub', header: 'Substitute Teacher', render: (r) => <span className="text-emerald-300 font-semibold">{r.payload?.substituteTeacherName}</span> },
                 { key: 'periods', header: 'Periods / Subject', render: (r) => `${r.payload?.periods || ''} · ${r.payload?.subjectName || ''}` },
                 {
                   key: 'del',
-                  header: '',
+                  header: 'Actions',
                   render: (r) => (
-                    <button
-                      type="button"
-                      onClick={() => setDelSub(r)}
-                      className="p-1.5 rounded-lg border border-rose-500/40 text-rose-300 hover:bg-rose-500/15"
-                      title="Delete substitution"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
+                    <KebabActionMenu
+                      label={`Actions for substitution`}
+                      items={[
+                        { label: 'Delete Assignment', danger: true, onClick: () => setDelSub(r) },
+                      ]}
+                    />
                   ),
                 },
               ]}
@@ -2442,7 +2465,7 @@ export function LeaveHrView({
                 </option>
               ))}
             </select>
-            <input type="date" className="erp-input" required value={otForm.date} onChange={(e) => setOtForm({ ...otForm, date: e.target.value })} />
+            <IndianDateInput required value={otForm.date} onChange={(val) => setOtForm({ ...otForm, date: val })} />
             <div className="grid grid-cols-2 gap-2">
               <label className="text-xs text-slate-300 space-y-1">
                 <span>Hours *</span>
@@ -2501,37 +2524,31 @@ export function LeaveHrView({
               }
               columns={[
                 { key: 'staff', header: 'Staff', render: (r) => <b>{r.payload?.staffName}</b> },
-                { key: 'date', header: 'Date', render: (r) => r.payload?.date },
+                { key: 'date', header: 'Date', render: (r) => formatDateIN(r.payload?.date) },
                 { key: 'hrs', header: 'Hours', render: (r) => `${r.payload?.hours} hrs` },
                 { key: 'amt', header: 'Pay', render: (r) => <span className="tabular-nums">{formatMoney(r.payload?.amount)}</span> },
                 { key: 'reason', header: 'Reason', render: (r) => r.payload?.reason || '—' },
                 { key: 'status', header: 'Status', render: (r) => <StatusBadge status={r.status || 'PENDING'} /> },
                 {
                   key: 'act',
-                  header: 'Decision',
+                  header: 'Actions',
                   render: (r) => (
-                    <div className="flex items-center gap-1.5 flex-wrap">
-                      {r.status === 'PENDING' ? (
-                        <>
-                          <button type="button" disabled={busy} onClick={() => reviewOvertime(r, 'APPROVED')} className="erp-btn-primary text-[11px] !py-1 !px-2.5">
-                            Approve
-                          </button>
-                          <button type="button" disabled={busy} onClick={() => reviewOvertime(r, 'REJECTED')} className="px-2.5 py-1 rounded-lg bg-rose-500/20 text-rose-300 text-[11px]">
-                            Reject
-                          </button>
-                        </>
-                      ) : (
-                        <span className="text-xs text-slate-400">By {r.payload?.reviewedBy || 'HR'}</span>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => setDelOt(r)}
-                        className="p-1.5 rounded-lg border border-rose-500/40 text-rose-300 hover:bg-rose-500/15"
-                        title="Delete overtime entry"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
+                    <KebabActionMenu
+                      label={`Actions for ${r.payload?.staffName || 'overtime'}`}
+                      items={[
+                        ...(r.status === 'PENDING'
+                          ? [
+                              { label: 'Approve Overtime', onClick: () => reviewOvertime(r, 'APPROVED') },
+                              { label: 'Reject Overtime', danger: true, onClick: () => reviewOvertime(r, 'REJECTED') },
+                            ]
+                          : []),
+                        {
+                          label: 'Delete Entry',
+                          danger: true,
+                          onClick: () => setDelOt(r),
+                        },
+                      ]}
+                    />
                   ),
                 },
               ]}
@@ -2543,7 +2560,7 @@ export function LeaveHrView({
       <ConfirmDialog
         open={Boolean(delSub)}
         title="Remove Substitute Assignment?"
-        message={`Remove substitute duty for ${delSub?.payload?.className} on ${delSub?.payload?.date}?`}
+        message={`Remove substitute duty for ${delSub?.payload?.className} on ${formatDateIN(delSub?.payload?.date)}?`}
         confirmLabel="Remove"
         danger
         busy={busy}

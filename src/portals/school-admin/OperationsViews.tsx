@@ -6,7 +6,6 @@ import {
   Bus,
   CalendarDays,
   Download,
-  Edit3,
   FileText,
   IndianRupee,
   Package,
@@ -14,7 +13,6 @@ import {
   Plus,
   Send,
   Sliders,
-  Trash2,
   Upload,
   UserCheck,
   Utensils,
@@ -41,11 +39,14 @@ import {
   DataTable,
   FilterSelect,
   formatMoney,
+  IndianDateInput,
+  KebabActionMenu,
   Modal,
   MultiAttachmentInput,
   SearchableSelect,
   StatusBadge,
 } from '../../components/UiPrimitives';
+import { formatDateIN } from '../../lib/dateFormat';
 
 export function TransportView({
   session,
@@ -566,7 +567,13 @@ export function TransportView({
           </div>
           <div className="grid grid-cols-2 gap-2">
             <input className="erp-input" required placeholder="DL Number *" value={driverForm.licenseNo} onChange={(e) => setDriverForm({ ...driverForm, licenseNo: e.target.value })} />
-            <input type="date" className="erp-input" title="License Expiry" value={driverForm.licenseExpiry} onChange={(e) => setDriverForm({ ...driverForm, licenseExpiry: e.target.value })} />
+            <IndianDateInput
+              value={driverForm.licenseExpiry}
+              onChange={(val) => setDriverForm({ ...driverForm, licenseExpiry: val })}
+              placeholder="Expiry DD/MM/YYYY"
+              ariaLabel="License Expiry"
+              title="License Expiry"
+            />
           </div>
           <div className="flex gap-2">
             {editingDriver && (
@@ -744,7 +751,7 @@ export function TransportView({
                 render: (r) => (
                   <div>
                     <span className="font-mono text-xs text-cyan-300">{r.payload?.licenseNo || '—'}</span>
-                    {r.payload?.licenseExpiry && <p className="text-[10px] text-slate-400">Exp: {r.payload.licenseExpiry}</p>}
+                    {r.payload?.licenseExpiry && <p className="text-[10px] text-slate-400">Exp: {formatDateIN(r.payload.licenseExpiry)}</p>}
                   </div>
                 ),
               },
@@ -752,40 +759,38 @@ export function TransportView({
                 key: 'act',
                 header: 'Actions',
                 render: (r) => (
-                  <div className="flex gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setEditingDriver(r);
-                        setDriverForm({
-                          name: r.payload?.name || '',
-                          phone: r.payload?.phone || '',
-                          licenseNo: r.payload?.licenseNo || '',
-                          licenseExpiry: r.payload?.licenseExpiry || '',
-                          experienceYears: String(r.payload?.experienceYears ?? 3),
-                        });
-                      }}
-                      className="p-1.5 rounded-lg border border-[#2a528a] text-sky-300"
-                      title="Edit Driver"
-                    >
-                      <Edit3 className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setDelTarget({
-                          subcollection: 'drivers',
-                          id: r.id,
-                          title: 'Delete Driver?',
-                          label: `Driver "${r.payload?.name}"`,
-                        })
-                      }
-                      className="p-1.5 rounded-lg border border-rose-500/40 text-rose-300 hover:bg-rose-500/15"
-                      title="Delete Driver"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
+                  <KebabActionMenu
+                    ariaLabel={`Actions for driver ${r.payload?.name || ''}`}
+                    items={[
+                      {
+                        key: 'edit',
+                        label: 'Edit Driver',
+                        variant: 'accent',
+                        onClick: () => {
+                          setEditingDriver(r);
+                          setDriverForm({
+                            name: r.payload?.name || '',
+                            phone: r.payload?.phone || '',
+                            licenseNo: r.payload?.licenseNo || '',
+                            licenseExpiry: r.payload?.licenseExpiry || '',
+                            experienceYears: String(r.payload?.experienceYears ?? 3),
+                          });
+                        },
+                      },
+                      {
+                        key: 'delete',
+                        label: 'Delete Driver',
+                        variant: 'danger',
+                        onClick: () =>
+                          setDelTarget({
+                            subcollection: 'drivers',
+                            id: r.id,
+                            title: 'Delete Driver?',
+                            label: `Driver "${r.payload?.name}"`,
+                          }),
+                      },
+                    ]}
+                  />
                 ),
               },
             ]}
@@ -825,42 +830,40 @@ export function TransportView({
                 key: 'act',
                 header: 'Actions',
                 render: (r) => (
-                  <div className="flex gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setEditingBus(r);
-                        setBusForm({
-                          busNumber: r.payload?.busNumber || '',
-                          driverId: r.payload?.driverId || '',
-                          driverName: r.payload?.driverName || '',
-                          driverPhone: r.payload?.driverPhone || '',
-                          capacity: String(r.payload?.capacity ?? 40),
-                          routeId: r.payload?.routeId || '',
-                          custom: r.payload?.custom || {},
-                        });
-                      }}
-                      className="p-1.5 rounded-lg border border-[#2a528a] text-sky-300"
-                      title="Edit Bus"
-                    >
-                      <Edit3 className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setDelTarget({
-                          subcollection: 'buses',
-                          id: r.id,
-                          title: 'Delete Bus?',
-                          label: `Bus "${r.payload?.busNumber}"`,
-                        })
-                      }
-                      className="p-1.5 rounded-lg border border-rose-500/40 text-rose-300 hover:bg-rose-500/15"
-                      title="Delete Bus"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
+                  <KebabActionMenu
+                    ariaLabel={`Actions for bus ${r.payload?.busNumber || ''}`}
+                    items={[
+                      {
+                        key: 'edit',
+                        label: 'Edit Bus',
+                        variant: 'accent',
+                        onClick: () => {
+                          setEditingBus(r);
+                          setBusForm({
+                            busNumber: r.payload?.busNumber || '',
+                            driverId: r.payload?.driverId || '',
+                            driverName: r.payload?.driverName || '',
+                            driverPhone: r.payload?.driverPhone || '',
+                            capacity: String(r.payload?.capacity ?? 40),
+                            routeId: r.payload?.routeId || '',
+                            custom: r.payload?.custom || {},
+                          });
+                        },
+                      },
+                      {
+                        key: 'delete',
+                        label: 'Delete Bus',
+                        variant: 'danger',
+                        onClick: () =>
+                          setDelTarget({
+                            subcollection: 'buses',
+                            id: r.id,
+                            title: 'Delete Bus?',
+                            label: `Bus "${r.payload?.busNumber}"`,
+                          }),
+                      },
+                    ]}
+                  />
                 ),
               },
             ]}
@@ -891,38 +894,36 @@ export function TransportView({
                 key: 'act',
                 header: 'Actions',
                 render: (r) => (
-                  <div className="flex gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setEditingRoute(r);
-                        setRouteForm({
-                          name: r.payload?.name || '',
-                          stops: r.payload?.stops || '',
-                          monthlyFee: String(r.payload?.monthlyFee ?? 1500),
-                        });
-                      }}
-                      className="p-1.5 rounded-lg border border-[#2a528a] text-sky-300"
-                      title="Edit Route"
-                    >
-                      <Edit3 className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setDelTarget({
-                          subcollection: 'transport_routes',
-                          id: r.id,
-                          title: 'Delete Route?',
-                          label: `Route "${r.payload?.name}"`,
-                        })
-                      }
-                      className="p-1.5 rounded-lg border border-rose-500/40 text-rose-300 hover:bg-rose-500/15"
-                      title="Delete Route"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
+                  <KebabActionMenu
+                    ariaLabel={`Actions for route ${r.payload?.name || ''}`}
+                    items={[
+                      {
+                        key: 'edit',
+                        label: 'Edit Route',
+                        variant: 'accent',
+                        onClick: () => {
+                          setEditingRoute(r);
+                          setRouteForm({
+                            name: r.payload?.name || '',
+                            stops: r.payload?.stops || '',
+                            monthlyFee: String(r.payload?.monthlyFee ?? 1500),
+                          });
+                        },
+                      },
+                      {
+                        key: 'delete',
+                        label: 'Delete Route',
+                        variant: 'danger',
+                        onClick: () =>
+                          setDelTarget({
+                            subcollection: 'transport_routes',
+                            id: r.id,
+                            title: 'Delete Route?',
+                            label: `Route "${r.payload?.name}"`,
+                          }),
+                      },
+                    ]}
+                  />
                 ),
               },
             ]}
@@ -961,23 +962,25 @@ export function TransportView({
               { key: 'stop', header: 'Pickup Stop', render: (r) => r.payload?.stopName || '—' },
               {
                 key: 'act',
-                header: '',
+                header: 'Actions',
                 render: (r) => (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setDelTarget({
-                        subcollection: 'transport_assignments',
-                        id: r.id,
-                        title: 'Remove Bus Rider?',
-                        label: `Bus assignment for "${r.payload?.studentName}"`,
-                      })
-                    }
-                    className="p-1.5 rounded-lg border border-rose-500/40 text-rose-300 hover:bg-rose-500/15"
-                    title="Remove rider"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
+                  <KebabActionMenu
+                    ariaLabel={`Actions for rider ${r.payload?.studentName || ''}`}
+                    items={[
+                      {
+                        key: 'remove',
+                        label: 'Remove Bus Rider',
+                        variant: 'danger',
+                        onClick: () =>
+                          setDelTarget({
+                            subcollection: 'transport_assignments',
+                            id: r.id,
+                            title: 'Remove Bus Rider?',
+                            label: `Bus assignment for "${r.payload?.studentName}"`,
+                          }),
+                      },
+                    ]}
+                  />
                 ),
               },
             ]}
@@ -1082,29 +1085,33 @@ export function TransportView({
               key: 'act',
               header: 'Status & Actions',
               render: (r) => (
-                <div className="flex items-center gap-1.5 flex-wrap">
-                  {r.status === 'PENDING' ? (
-                    <button type="button" disabled={busy} onClick={() => completeMaintenance(r)} className="erp-btn-primary text-[11px] !py-1 !px-2">
-                      Pay &amp; Complete
-                    </button>
-                  ) : (
-                    <StatusBadge status={r.status || 'COMPLETED'} />
-                  )}
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setDelTarget({
-                        subcollection: 'transport_maintenance',
-                        id: r.id,
-                        title: 'Delete Maintenance Log?',
-                        label: `Maintenance log "${r.payload?.description}"`,
-                      })
-                    }
-                    className="p-1.5 rounded-lg border border-rose-500/40 text-rose-300 hover:bg-rose-500/15"
-                    title="Delete log"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
+                <div className="flex items-center justify-end gap-2">
+                  <StatusBadge status={r.status || 'PENDING'} />
+                  <KebabActionMenu
+                    ariaLabel={`Actions for maintenance ${r.payload?.busNumber || ''}`}
+                    items={[
+                      {
+                        key: 'pay',
+                        label: 'Pay & Complete',
+                        variant: 'success',
+                        disabled: busy,
+                        hidden: r.status !== 'PENDING',
+                        onClick: () => completeMaintenance(r),
+                      },
+                      {
+                        key: 'delete',
+                        label: 'Delete Maintenance Log',
+                        variant: 'danger',
+                        onClick: () =>
+                          setDelTarget({
+                            subcollection: 'transport_maintenance',
+                            id: r.id,
+                            title: 'Delete Maintenance Log?',
+                            label: `Maintenance log "${r.payload?.description}"`,
+                          }),
+                      },
+                    ]}
+                  />
                 </div>
               ),
             },
@@ -1342,7 +1349,7 @@ export function HostelView({
     }
     setBusy(true);
     try {
-      const month = new Date().toLocaleDateString('en-US', { month: 'short', year: 'numeric' });
+      const month = new Date().toLocaleDateString('en-IN', { month: 'short', year: 'numeric' });
       for (const a of active) {
         await createSchoolRecord({
           schoolId: session.schoolId,
@@ -1539,39 +1546,37 @@ export function HostelView({
                 key: 'act',
                 header: 'Actions',
                 render: (r) => (
-                  <div className="flex gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setEditingRoom(r);
-                        setRoomForm({
-                          buildingId: r.payload?.buildingId || '',
-                          roomNo: r.payload?.roomNo || '',
-                          capacity: String(r.payload?.capacity ?? 4),
-                          monthlyFee: String(r.payload?.monthlyFee ?? 4500),
-                        });
-                      }}
-                      className="p-1.5 rounded-lg border border-[#2a528a] text-sky-300"
-                      title="Edit Room"
-                    >
-                      <Edit3 className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setDelTarget({
-                          subcollection: 'hostel_rooms',
-                          id: r.id,
-                          title: 'Delete Hostel Room?',
-                          label: `Room ${r.payload?.roomNo}`,
-                        })
-                      }
-                      className="p-1.5 rounded-lg border border-rose-500/40 text-rose-300 hover:bg-rose-500/15"
-                      title="Delete Room"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
+                  <KebabActionMenu
+                    ariaLabel={`Actions for room ${r.payload?.roomNo || ''}`}
+                    items={[
+                      {
+                        key: 'edit',
+                        label: 'Edit Room',
+                        variant: 'accent',
+                        onClick: () => {
+                          setEditingRoom(r);
+                          setRoomForm({
+                            buildingId: r.payload?.buildingId || '',
+                            roomNo: r.payload?.roomNo || '',
+                            capacity: String(r.payload?.capacity ?? 4),
+                            monthlyFee: String(r.payload?.monthlyFee ?? 4500),
+                          });
+                        },
+                      },
+                      {
+                        key: 'delete',
+                        label: 'Delete Room',
+                        variant: 'danger',
+                        onClick: () =>
+                          setDelTarget({
+                            subcollection: 'hostel_rooms',
+                            id: r.id,
+                            title: 'Delete Hostel Room?',
+                            label: `Room ${r.payload?.roomNo}`,
+                          }),
+                      },
+                    ]}
+                  />
                 ),
               },
             ]}
@@ -1609,23 +1614,25 @@ export function HostelView({
               { key: 'fee', header: 'Fee', render: (r) => <span className="tabular-nums">{formatMoney(r.payload?.monthlyFee)}</span> },
               {
                 key: 'act',
-                header: '',
+                header: 'Actions',
                 render: (r) => (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setDelTarget({
-                        subcollection: 'hostel_allocations',
-                        id: r.id,
-                        title: 'Vacate Hostel Bed?',
-                        label: `Bed allocation for "${r.payload?.studentName}"`,
-                      })
-                    }
-                    className="p-1.5 rounded-lg border border-rose-500/40 text-rose-300 hover:bg-rose-500/15"
-                    title="Vacate bed"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
+                  <KebabActionMenu
+                    ariaLabel={`Actions for resident ${r.payload?.studentName || ''}`}
+                    items={[
+                      {
+                        key: 'vacate',
+                        label: 'Vacate Hostel Bed',
+                        variant: 'danger',
+                        onClick: () =>
+                          setDelTarget({
+                            subcollection: 'hostel_allocations',
+                            id: r.id,
+                            title: 'Vacate Hostel Bed?',
+                            label: `Bed allocation for "${r.payload?.studentName}"`,
+                          }),
+                      },
+                    ]}
+                  />
                 ),
               },
             ]}
@@ -1668,45 +1675,44 @@ export function HostelView({
               key: 'act',
               header: 'Status & Actions',
               render: (r) => (
-                <div className="flex items-center gap-1.5 flex-wrap">
-                  {r.status === 'OPEN' ? (
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={async () => {
-                        setBusy(true);
-                        try {
-                          await updateSchoolRecord({ schoolId: session.schoolId, subcollection: 'hostel_complaints', docId: r.id, status: 'RESOLVED', authUser });
-                          await load();
-                          notify('Complaint marked resolved.');
-                        } catch (err: any) {
-                          notify(err?.message || 'Unable to resolve complaint.', 'error');
-                        } finally {
-                          setBusy(false);
-                        }
-                      }}
-                      className="erp-btn-primary text-[11px] !py-1 !px-2"
-                    >
-                      Resolve
-                    </button>
-                  ) : (
-                    <StatusBadge status="RESOLVED" />
-                  )}
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setDelTarget({
-                        subcollection: 'hostel_complaints',
-                        id: r.id,
-                        title: 'Delete Complaint?',
-                        label: `Complaint "${r.payload?.title}"`,
-                      })
-                    }
-                    className="p-1.5 rounded-lg border border-rose-500/40 text-rose-300 hover:bg-rose-500/15"
-                    title="Delete complaint"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
+                <div className="flex items-center justify-end gap-2">
+                  <StatusBadge status={r.status || 'OPEN'} />
+                  <KebabActionMenu
+                    ariaLabel={`Actions for complaint ${r.payload?.title || ''}`}
+                    items={[
+                      {
+                        key: 'resolve',
+                        label: 'Mark Resolved',
+                        variant: 'success',
+                        disabled: busy,
+                        hidden: r.status !== 'OPEN',
+                        onClick: async () => {
+                          setBusy(true);
+                          try {
+                            await updateSchoolRecord({ schoolId: session.schoolId, subcollection: 'hostel_complaints', docId: r.id, status: 'RESOLVED', authUser });
+                            await load();
+                            notify('Complaint marked resolved.');
+                          } catch (err: any) {
+                            notify(err?.message || 'Unable to resolve complaint.', 'error');
+                          } finally {
+                            setBusy(false);
+                          }
+                        },
+                      },
+                      {
+                        key: 'delete',
+                        label: 'Delete Complaint',
+                        variant: 'danger',
+                        onClick: () =>
+                          setDelTarget({
+                            subcollection: 'hostel_complaints',
+                            id: r.id,
+                            title: 'Delete Complaint?',
+                            label: `Complaint "${r.payload?.title}"`,
+                          }),
+                      },
+                    ]}
+                  />
                 </div>
               ),
             },
@@ -2055,41 +2061,39 @@ export function InventoryVendorsView({
                 key: 'act',
                 header: 'Actions',
                 render: (r) => (
-                  <div className="flex gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setEditingItem(r);
-                        setItemForm({
-                          name: r.payload?.name || '',
-                          sku: r.payload?.sku || '',
-                          currentStock: String(r.payload?.currentStock ?? 0),
-                          minStock: String(r.payload?.minStock ?? 5),
-                          unitPrice: String(r.payload?.unitPrice ?? 0),
-                          custom: r.payload?.custom || {},
-                        });
-                      }}
-                      className="p-1.5 rounded-lg border border-[#2a528a] text-sky-300"
-                      title="Edit Item"
-                    >
-                      <Edit3 className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setDelTarget({
-                          subcollection: 'inventory_items',
-                          id: r.id,
-                          title: 'Delete Inventory Item?',
-                          label: `Item "${r.payload?.name}"`,
-                        })
-                      }
-                      className="p-1.5 rounded-lg border border-rose-500/40 text-rose-300 hover:bg-rose-500/15"
-                      title="Delete Item"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
+                  <KebabActionMenu
+                    ariaLabel={`Actions for item ${r.payload?.name || ''}`}
+                    items={[
+                      {
+                        key: 'edit',
+                        label: 'Edit Item',
+                        variant: 'accent',
+                        onClick: () => {
+                          setEditingItem(r);
+                          setItemForm({
+                            name: r.payload?.name || '',
+                            sku: r.payload?.sku || '',
+                            currentStock: String(r.payload?.currentStock ?? 0),
+                            minStock: String(r.payload?.minStock ?? 5),
+                            unitPrice: String(r.payload?.unitPrice ?? 0),
+                            custom: r.payload?.custom || {},
+                          });
+                        },
+                      },
+                      {
+                        key: 'delete',
+                        label: 'Delete Item',
+                        variant: 'danger',
+                        onClick: () =>
+                          setDelTarget({
+                            subcollection: 'inventory_items',
+                            id: r.id,
+                            title: 'Delete Inventory Item?',
+                            label: `Item "${r.payload?.name}"`,
+                          }),
+                      },
+                    ]}
+                  />
                 ),
               },
             ]}
@@ -2138,40 +2142,38 @@ export function InventoryVendorsView({
                 key: 'act',
                 header: 'Actions',
                 render: (r) => (
-                  <div className="flex gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setEditingVendor(r);
-                        setVendorForm({
-                          name: r.payload?.name || '',
-                          category: r.payload?.category || 'Supplies',
-                          phone: r.payload?.phone || '',
-                          email: r.payload?.email || '',
-                          custom: r.payload?.custom || {},
-                        });
-                      }}
-                      className="p-1.5 rounded-lg border border-[#2a528a] text-sky-300"
-                      title="Edit Vendor"
-                    >
-                      <Edit3 className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setDelTarget({
-                          subcollection: 'vendors',
-                          id: r.id,
-                          title: 'Delete Vendor?',
-                          label: `Vendor "${r.payload?.name}"`,
-                        })
-                      }
-                      className="p-1.5 rounded-lg border border-rose-500/40 text-rose-300 hover:bg-rose-500/15"
-                      title="Delete Vendor"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
+                  <KebabActionMenu
+                    ariaLabel={`Actions for vendor ${r.payload?.name || ''}`}
+                    items={[
+                      {
+                        key: 'edit',
+                        label: 'Edit Vendor',
+                        variant: 'accent',
+                        onClick: () => {
+                          setEditingVendor(r);
+                          setVendorForm({
+                            name: r.payload?.name || '',
+                            category: r.payload?.category || 'Supplies',
+                            phone: r.payload?.phone || '',
+                            email: r.payload?.email || '',
+                            custom: r.payload?.custom || {},
+                          });
+                        },
+                      },
+                      {
+                        key: 'delete',
+                        label: 'Delete Vendor',
+                        variant: 'danger',
+                        onClick: () =>
+                          setDelTarget({
+                            subcollection: 'vendors',
+                            id: r.id,
+                            title: 'Delete Vendor?',
+                            label: `Vendor "${r.payload?.name}"`,
+                          }),
+                      },
+                    ]}
+                  />
                 ),
               },
             ]}
@@ -2461,7 +2463,7 @@ export function MessView({
           <input className="erp-input" required placeholder="Groceries / Gas / Milk / Vendor Item *" value={form.item} onChange={(e) => setForm({ ...form, item: e.target.value })} />
           <div className="grid grid-cols-2 gap-2">
             <input type="number" min={1} className="erp-input" required placeholder="Amount ₹" value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} />
-            <input type="date" className="erp-input" value={form.date} onChange={(e) => setForm({ ...form, date: e.target.value })} />
+            <IndianDateInput value={form.date} onChange={(val) => setForm({ ...form, date: val })} ariaLabel="Mess purchase date" />
           </div>
           <MultiAttachmentInput
             attachments={form.attachments}
@@ -2510,7 +2512,7 @@ export function MessView({
               ) : undefined
             }
             columns={[
-              { key: 'd', header: 'Date', render: (r) => r.payload?.date },
+              { key: 'd', header: 'Date', render: (r) => formatDateIN(r.payload?.date) },
               { key: 'i', header: 'Item', render: (r) => <b>{r.payload?.item}</b> },
               { key: 'a', header: 'Amount', render: (r) => <b className="tabular-nums text-emerald-300">{formatMoney(r.payload?.amount)}</b> },
               {
@@ -2535,32 +2537,31 @@ export function MessView({
                 key: 'act',
                 header: 'Actions',
                 render: (r) => (
-                  <div className="flex gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setEditingPurchase(r);
-                        setForm({
-                          item: r.payload?.item || '',
-                          amount: String(r.payload?.amount ?? 1200),
-                          date: r.payload?.date || new Date().toISOString().slice(0, 10),
-                          attachments: Array.isArray(r.payload?.attachments) ? r.payload.attachments : [],
-                        });
-                      }}
-                      className="p-1.5 rounded-lg border border-[#2a528a] text-sky-300"
-                      title="Edit purchase"
-                    >
-                      <Edit3 className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setDelPurchase(r)}
-                      className="p-1.5 rounded-lg border border-rose-500/40 text-rose-300 hover:bg-rose-500/15"
-                      title="Delete purchase"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
+                  <KebabActionMenu
+                    ariaLabel={`Actions for purchase ${r.payload?.item || ''}`}
+                    items={[
+                      {
+                        key: 'edit',
+                        label: 'Edit Purchase',
+                        variant: 'accent',
+                        onClick: () => {
+                          setEditingPurchase(r);
+                          setForm({
+                            item: r.payload?.item || '',
+                            amount: String(r.payload?.amount ?? 1200),
+                            date: r.payload?.date || new Date().toISOString().slice(0, 10),
+                            attachments: Array.isArray(r.payload?.attachments) ? r.payload.attachments : [],
+                          });
+                        },
+                      },
+                      {
+                        key: 'delete',
+                        label: 'Delete Purchase',
+                        variant: 'danger',
+                        onClick: () => setDelPurchase(r),
+                      },
+                    ]}
+                  />
                 ),
               },
             ]}
@@ -2766,57 +2767,54 @@ export function CustomFieldsView({
               key: 'act',
               header: 'Actions',
               render: (r) => (
-                <div className="flex gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEditing(r);
-                      setForm({
-                        entityType: r.payload?.entityType || 'student',
-                        label: r.payload?.label || '',
-                        fieldType: r.payload?.fieldType || 'text',
-                        options: r.payload?.options || '',
-                        required: Boolean(r.payload?.required),
-                      });
-                    }}
-                    className="p-1.5 rounded-lg border border-[#2a528a] text-sky-300"
-                    title="Edit"
-                  >
-                    <Edit3 className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={async () => {
-                      setBusy(true);
-                      try {
-                        await updateSchoolRecord({
-                          schoolId: session.schoolId,
-                          subcollection: 'custom_fields',
-                          docId: r.id,
-                          status: r.status === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE',
-                          authUser,
+                <KebabActionMenu
+                  ariaLabel={`Actions for custom field ${r.payload?.label || ''}`}
+                  items={[
+                    {
+                      key: 'edit',
+                      label: 'Edit Field',
+                      variant: 'accent',
+                      onClick: () => {
+                        setEditing(r);
+                        setForm({
+                          entityType: r.payload?.entityType || 'student',
+                          label: r.payload?.label || '',
+                          fieldType: r.payload?.fieldType || 'text',
+                          options: r.payload?.options || '',
+                          required: Boolean(r.payload?.required),
                         });
-                        await load();
-                      } catch (err: any) {
-                        notify(err?.message || 'Unable to toggle custom field.', 'error');
-                      } finally {
-                        setBusy(false);
-                      }
-                    }}
-                    className="erp-btn-secondary text-[11px] !py-1 !px-2"
-                  >
-                    {r.status === 'ACTIVE' ? 'Disable' : 'Enable'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setDelTarget(r)}
-                    className="p-1.5 rounded-lg border border-rose-500/40 text-rose-300"
-                    title="Delete"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
-                </div>
+                      },
+                    },
+                    {
+                      key: 'toggle',
+                      label: r.status === 'ACTIVE' ? 'Disable Field' : 'Enable Field',
+                      disabled: busy,
+                      onClick: async () => {
+                        setBusy(true);
+                        try {
+                          await updateSchoolRecord({
+                            schoolId: session.schoolId,
+                            subcollection: 'custom_fields',
+                            docId: r.id,
+                            status: r.status === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE',
+                            authUser,
+                          });
+                          await load();
+                        } catch (err: any) {
+                          notify(err?.message || 'Unable to toggle custom field.', 'error');
+                        } finally {
+                          setBusy(false);
+                        }
+                      },
+                    },
+                    {
+                      key: 'delete',
+                      label: 'Delete Field',
+                      variant: 'danger',
+                      onClick: () => setDelTarget(r),
+                    },
+                  ]}
+                />
               ),
             },
           ]}
@@ -2855,11 +2853,15 @@ export function DocumentsView({
   authUser,
   notify,
   ownerOnly = false,
+  initialCategoryFilter = '',
+  title,
 }: {
   session: PortalSession;
   authUser: User;
   notify: (msg: string, type?: 'success' | 'error') => void;
   ownerOnly?: boolean;
+  initialCategoryFilter?: string;
+  title?: string;
 }) {
   const { isModuleEnabled, isAnyModuleEnabled } = useSchoolModules();
   const ownerTypeOptions = [
@@ -2870,11 +2872,16 @@ export function DocumentsView({
   ].filter((o) => o.enabled);
 
   const [docs, setDocs] = useState<Array<SchoolEntityDoc<any>>>([]);
-  const [ownerType, setOwnerType] = useState('school');
-  const [docCatFilter, setDocCatFilter] = useState('');
+  const [ownerType, setOwnerType] = useState(initialCategoryFilter || 'school');
+  const [docCatFilter, setDocCatFilter] = useState(initialCategoryFilter);
   const [docTypeFilter, setDocTypeFilter] = useState<'' | 'PDF' | 'IMAGE'>('');
   const [delDoc, setDelDoc] = useState<SchoolEntityDoc<any> | null>(null);
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    setDocCatFilter(initialCategoryFilter);
+    if (initialCategoryFilter) setOwnerType(initialCategoryFilter);
+  }, [initialCategoryFilter]);
 
   const filteredDocs = useMemo(
     () =>
@@ -2983,7 +2990,7 @@ export function DocumentsView({
     <div className="erp-glass rounded-2xl p-4 sm:p-5 space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h3 className="text-base font-bold text-white flex items-center gap-2"><FileText className="w-5 h-5 text-cyan-400" /> Secure Document Center</h3>
+          <h3 className="text-base font-bold text-white flex items-center gap-2"><FileText className="w-5 h-5 text-cyan-400" /> {title || 'Secure Document Center'}</h3>
           <p className="text-xs text-slate-400">Signature-verified PDF, JPEG, and PNG files (max 10 MB)</p>
         </div>
         <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
@@ -3044,19 +3051,23 @@ export function DocumentsView({
             key: 'dl',
             header: 'Actions',
             render: (r) => (
-              <div className="flex items-center gap-1.5">
-                <button type="button" onClick={() => downloadDoc(r)} className="erp-btn-secondary text-xs !py-1 !px-2.5">
-                  <Download className="w-3.5 h-3.5" /> Download
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setDelDoc(r)}
-                  className="p-1.5 rounded-lg border border-rose-500/40 text-rose-300 hover:bg-rose-500/15"
-                  title="Delete Document"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                </button>
-              </div>
+              <KebabActionMenu
+                ariaLabel={`Actions for document ${r.payload?.fileName || ''}`}
+                items={[
+                  {
+                    key: 'download',
+                    label: 'Download File',
+                    variant: 'accent',
+                    onClick: () => downloadDoc(r),
+                  },
+                  {
+                    key: 'delete',
+                    label: 'Delete Document',
+                    variant: 'danger',
+                    onClick: () => setDelDoc(r),
+                  },
+                ]}
+              />
             ),
           },
         ]}
@@ -3181,7 +3192,7 @@ export function CalendarView({
             <CalendarDays className="w-4 h-4 text-cyan-400" /> {editing ? 'Edit School Event' : 'Add School Event'}
           </h3>
           <input className="erp-input" required placeholder="Event Title" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} />
-          <input type="date" className="erp-input" required value={form.eventDate} onChange={(e) => setForm({ ...form, eventDate: e.target.value })} />
+          <IndianDateInput required value={form.eventDate} onChange={(val) => setForm({ ...form, eventDate: val })} ariaLabel="Calendar event date" />
           <select className="erp-input" value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })}>
             <option>Academic</option>
             <option>Holiday</option>
@@ -3246,7 +3257,7 @@ export function CalendarView({
             </>
           }
           columns={[
-            { key: 'd', header: 'Date', render: (r) => <b className="text-cyan-300">{r.payload?.eventDate}</b> },
+            { key: 'd', header: 'Date', render: (r) => <b className="text-cyan-300">{formatDateIN(r.payload?.eventDate)}</b> },
             { key: 't', header: 'Event', render: (r) => <b>{r.payload?.title}</b> },
             { key: 'c', header: 'Category', render: (r) => <StatusBadge status={r.payload?.category || 'EVENT'} /> },
             { key: 'desc', header: 'Details', render: (r) => r.payload?.description || '—' },
@@ -3256,32 +3267,31 @@ export function CalendarView({
                     key: 'act',
                     header: 'Actions',
                     render: (r: SchoolEntityDoc<any>) => (
-                      <div className="flex gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setEditing(r);
-                            setForm({
-                              title: r.payload?.title || '',
-                              eventDate: r.payload?.eventDate || new Date().toISOString().slice(0, 10),
-                              category: r.payload?.category || 'Academic',
-                              description: r.payload?.description || '',
-                            });
-                          }}
-                          className="p-1.5 rounded-lg border border-[#2a528a] text-sky-300"
-                          title="Edit Event"
-                        >
-                          <Edit3 className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setDelEvent(r)}
-                          className="p-1.5 rounded-lg border border-rose-500/40 text-rose-300 hover:bg-rose-500/15"
-                          title="Delete Event"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
+                      <KebabActionMenu
+                        ariaLabel={`Actions for event ${r.payload?.title || ''}`}
+                        items={[
+                          {
+                            key: 'edit',
+                            label: 'Edit Event',
+                            variant: 'accent',
+                            onClick: () => {
+                              setEditing(r);
+                              setForm({
+                                title: r.payload?.title || '',
+                                eventDate: r.payload?.eventDate || new Date().toISOString().slice(0, 10),
+                                category: r.payload?.category || 'Academic',
+                                description: r.payload?.description || '',
+                              });
+                            },
+                          },
+                          {
+                            key: 'delete',
+                            label: 'Delete Event',
+                            variant: 'danger',
+                            onClick: () => setDelEvent(r),
+                          },
+                        ]}
+                      />
                     ),
                   },
                 ]
@@ -3293,7 +3303,7 @@ export function CalendarView({
       <ConfirmDialog
         open={Boolean(delEvent)}
         title="Delete Calendar Event?"
-        message={`Remove event "${delEvent?.payload?.title}" on ${delEvent?.payload?.eventDate}?`}
+        message={`Remove event "${delEvent?.payload?.title}" on ${formatDateIN(delEvent?.payload?.eventDate)}?`}
         confirmLabel="Delete"
         danger
         busy={busy}
@@ -3320,17 +3330,25 @@ export function CalendarView({
 export function ReportsAuditView({
   session,
   authUser,
+  initialEntityFilter = '',
+  title,
 }: {
   session: PortalSession;
   authUser: User;
+  initialEntityFilter?: string;
+  title?: string;
 }) {
   const { enabledModules } = useSchoolModules();
   const [audits, setAudits] = useState<Array<SchoolEntityDoc<any>>>([]);
   const [loadError, setLoadError] = useState('');
   const [auditActionFilter, setAuditActionFilter] = useState('');
-  const [auditEntityFilter, setAuditEntityFilter] = useState('');
+  const [auditEntityFilter, setAuditEntityFilter] = useState(initialEntityFilter);
   const [auditFromDate, setAuditFromDate] = useState('');
   const [auditToDate, setAuditToDate] = useState('');
+
+  useEffect(() => {
+    setAuditEntityFilter(initialEntityFilter);
+  }, [initialEntityFilter]);
 
   useEffect(() => {
     listSchoolSubcollection(session.schoolId, 'school_audit_logs', authUser)
@@ -3399,6 +3417,12 @@ export function ReportsAuditView({
 
   return (
     <div className="erp-glass rounded-2xl p-4 sm:p-5 space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h3 className="text-base font-bold text-white">{title || 'Reports & Audit Logs'}</h3>
+          <p className="text-xs text-slate-400">Chronological activity trail across enabled school modules</p>
+        </div>
+      </div>
       {loadError && (
         <div className="rounded-xl border border-rose-500/45 bg-rose-950/70 px-3.5 py-2.5 text-xs text-rose-200">
           {loadError}
@@ -3434,22 +3458,22 @@ export function ReportsAuditView({
             )}
             <label className="inline-flex items-center gap-1.5 text-xs text-slate-300">
               <span className="text-[11px] text-slate-400">From:</span>
-              <input
-                type="date"
-                aria-label="Filter audit logs from date"
+              <IndianDateInput
+                ariaLabel="Filter audit logs from date"
                 value={auditFromDate}
-                onChange={(e) => setAuditFromDate(e.target.value)}
-                className="h-9 rounded-xl border border-[#24497d] bg-[#081530] px-2.5 text-xs text-slate-200 focus:outline-none focus:border-cyan-400"
+                onChange={setAuditFromDate}
+                placeholder="DD/MM/YYYY"
+                className="!h-9 !w-36 text-xs"
               />
             </label>
             <label className="inline-flex items-center gap-1.5 text-xs text-slate-300">
               <span className="text-[11px] text-slate-400">To:</span>
-              <input
-                type="date"
-                aria-label="Filter audit logs to date"
+              <IndianDateInput
+                ariaLabel="Filter audit logs to date"
                 value={auditToDate}
-                onChange={(e) => setAuditToDate(e.target.value)}
-                className="h-9 rounded-xl border border-[#24497d] bg-[#081530] px-2.5 text-xs text-slate-200 focus:outline-none focus:border-cyan-400"
+                onChange={setAuditToDate}
+                placeholder="DD/MM/YYYY"
+                className="!h-9 !w-36 text-xs"
               />
             </label>
             <ClearFiltersButton
@@ -3480,9 +3504,8 @@ export function ReportsAuditView({
         columns={[
           { key: 'time', header: 'Timestamp', render: (r) => new Date(tsToIso(r.createdAt)).toLocaleString('en-IN') },
           { key: 'actor', header: 'Actor', render: (r) => <b>{r.payload?.actorName}</b> },
-          { key: 'act', header: 'Action', render: (r) => <span className="text-cyan-300">{r.payload?.action}</span> },
-          { key: 'ent', header: 'Module', render: (r) => r.payload?.entityType },
-          { key: 'id', header: 'Record', render: (r) => <span className="font-mono text-xs">{r.payload?.entityId}</span> },
+          { key: 'act', header: 'Action', render: (r) => <span className="text-cyan-300">{String(r.payload?.action || '').replace(/_/g, ' ')}</span> },
+          { key: 'ent', header: 'Module', render: (r) => <span className="capitalize">{String(r.payload?.entityType || '').replace(/_/g, ' ')}</span> },
         ]}
       />
     </div>

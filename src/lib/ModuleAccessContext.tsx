@@ -24,6 +24,7 @@ export interface SchoolModuleAccessContextValue {
   departments: SchoolEntitlementsResponse['departments'];
   roles: SchoolEntitlementsResponse['roles'];
   permissions: string[];
+  actorPermissions: string[];
   permissionModules: SchoolEntitlementsResponse['permissionModules'];
   isModuleEnabled: (moduleKey: string) => boolean;
   isAnyModuleEnabled: (moduleKeys: string[]) => boolean;
@@ -42,6 +43,7 @@ const DEFAULT_CTX: SchoolModuleAccessContextValue = {
   departments: [],
   roles: [],
   permissions: [],
+  actorPermissions: [],
   permissionModules: [],
   isModuleEnabled: () => false,
   isAnyModuleEnabled: () => false,
@@ -125,12 +127,26 @@ export function ModuleAccessProvider({
     [data],
   );
 
+  const effectiveSession = useMemo<PortalSession>(() => {
+    if (!data || (!Array.isArray(data.actorPermissions) && !data.actorPermissionMatrix)) {
+      return session;
+    }
+    return {
+      ...session,
+      ...(data.actorRoleKey ? { roleKey: data.actorRoleKey } : {}),
+      ...(data.actorRoleName ? { roleName: data.actorRoleName } : {}),
+      ...(Array.isArray(data.actorPermissions) ? { permissions: data.actorPermissions } : {}),
+      ...(data.actorPermissionMatrix ? { permissionMatrix: data.actorPermissionMatrix } : {}),
+      ...(Array.isArray(data.actorAssignedClassIds) ? { assignedClassIds: data.actorAssignedClassIds } : {}),
+    };
+  }, [data, session]);
+
   const hasAccess = useCallback(
     (moduleKey: string, action: PermissionAction = 'view') => {
       if (!data) return false;
-      return hasEffectiveModulePermission(session, moduleKey, action, data.enabledModules);
+      return hasEffectiveModulePermission(effectiveSession, moduleKey, action, data.enabledModules);
     },
-    [data, session],
+    [data, effectiveSession],
   );
 
   const value = useMemo<SchoolModuleAccessContextValue>(
@@ -144,6 +160,7 @@ export function ModuleAccessProvider({
       departments: data?.departments || [],
       roles: data?.roles || [],
       permissions: data?.permissions || [],
+      actorPermissions: effectiveSession.permissions || [],
       permissionModules: data?.permissionModules || [],
       isModuleEnabled,
       isAnyModuleEnabled,

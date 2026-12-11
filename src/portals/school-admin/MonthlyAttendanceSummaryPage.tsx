@@ -6,7 +6,6 @@ import {
   CheckCircle2,
   ClipboardList,
   Download,
-  Edit3,
   FileSpreadsheet,
   FileText,
   Lock,
@@ -44,7 +43,8 @@ import {
   getDepartmentRequiredModules,
   isModuleEnabledInList,
 } from '../../lib/moduleCatalog';
-import { ConfirmDialog, Modal, StatusBadge } from '../../components/UiPrimitives';
+import { ConfirmDialog, KebabActionMenu, Modal, StatusBadge } from '../../components/UiPrimitives';
+import { formatDateIN } from '../../lib/dateFormat';
 import { AttendanceModuleNav, AttendanceSuitePageId } from './AttendanceModuleNav';
 
 const MONTH_NAMES = [
@@ -861,7 +861,7 @@ export function MonthlyAttendanceSummaryPage({
                     <td className="px-3 py-2 sticky left-0 bg-[#07132b] z-10 border-r border-[#173059]">
                       <p className="font-semibold text-white truncate max-w-[160px]">{emp.staffName}</p>
                       <p className="text-[10px] text-slate-400 truncate max-w-[160px]">
-                        {emp.employeeCode} · {emp.departmentName}
+                        {emp.departmentName} · {emp.designation}
                       </p>
                     </td>
                     {summaryData.calendar.days.map((d) => {
@@ -931,7 +931,7 @@ export function MonthlyAttendanceSummaryPage({
                         <td className="px-3 py-2.5 min-w-[190px]">
                           <p className="font-semibold text-white">{r.staffName}</p>
                           <p className="text-[11px] text-slate-400">
-                            {r.employeeCode} · {r.departmentName} · {r.designation}
+                            {r.departmentName} · {r.designation}
                           </p>
                         </td>
                         <td className="px-2.5 py-2.5 text-right font-bold text-emerald-300 tabular-nums">{r.presentDays}</td>
@@ -945,34 +945,23 @@ export function MonthlyAttendanceSummaryPage({
                         <td className="px-2.5 py-2.5 text-right font-semibold text-amber-200 tabular-nums">{r.totalLateMinutes}m</td>
                         <td className="px-2.5 py-2.5 text-right font-bold text-white tabular-nums">{r.payableDays}</td>
                         <td className="px-3 py-2.5 text-right print:hidden">
-                          <div className="inline-flex items-center gap-1.5">
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setFocusedEmployeeId(r.staffId);
-                              }}
-                              className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold ${
-                                isFocused
-                                  ? 'bg-cyan-500/25 border-cyan-400 text-cyan-100'
-                                  : 'border-[#274b80] bg-[#0b1b3c] text-slate-300 hover:border-cyan-400'
-                              }`}
-                            >
-                              View Dates
-                            </button>
-                            {onOpenEmployeeDetail && (
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  onOpenEmployeeDetail(r.staffId, selectedYear, selectedMonth);
-                                }}
-                                className="px-2.5 py-1 rounded-lg border border-indigo-400/45 bg-indigo-500/20 text-indigo-100 hover:bg-indigo-500/30 text-[11px] font-semibold"
-                              >
-                                Full Detail
-                              </button>
-                            )}
-                          </div>
+                          <KebabActionMenu
+                            label={`Actions for ${r.staffName}`}
+                            items={[
+                              {
+                                label: 'View Monthly Calendar',
+                                onClick: () => setFocusedEmployeeId(r.staffId),
+                              },
+                              ...(onOpenEmployeeDetail
+                                ? [
+                                    {
+                                      label: 'Open Full Monthly Detail',
+                                      onClick: () => onOpenEmployeeDetail(r.staffId, selectedYear, selectedMonth),
+                                    },
+                                  ]
+                                : []),
+                            ]}
+                          />
                         </td>
                       </tr>
                     );
@@ -989,7 +978,7 @@ export function MonthlyAttendanceSummaryPage({
                 <div>
                   <h3 className="text-sm sm:text-base font-bold text-white flex items-center gap-2">
                     <CalendarDays className="w-4 h-4 text-cyan-400" />
-                    Monthly Attendance Calendar · {focusedEmployee.staffName} ({focusedEmployee.employeeCode})
+                    Monthly Attendance Calendar · {focusedEmployee.staffName} · {focusedEmployee.departmentName}
                   </h3>
                   <p className="text-xs text-slate-400">
                     Click any attendance date cell to inspect In/Out time, late minutes, working hours, overtime, or edit attendance.
@@ -1074,7 +1063,7 @@ export function MonthlyAttendanceSummaryPage({
         }}
         title={
           detailTarget
-            ? `Attendance Record · ${detailTarget.employee.staffName} (${detailTarget.detail.date})`
+            ? `Attendance Record · ${detailTarget.employee.staffName} (${formatDateIN(detailTarget.detail.date)})`
             : 'Attendance Details'
         }
         maxWidth="max-w-lg"
@@ -1151,7 +1140,7 @@ export function MonthlyAttendanceSummaryPage({
                       onClick={() => setEditMode(true)}
                       className="erp-btn-primary text-xs"
                     >
-                      <Edit3 className="w-3.5 h-3.5" /> Edit Attendance
+                      Edit Attendance
                     </button>
                   );
                 })()}

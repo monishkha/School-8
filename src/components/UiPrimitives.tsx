@@ -6,16 +6,17 @@ import {
   ArrowDown,
   ArrowUp,
   ArrowUpDown,
+  Calendar,
   Check,
   CheckCircle2,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
-  Eye,
   FileText,
   Filter,
   ImagePlus,
   Inbox,
+  MoreVertical,
   Plus,
   RotateCcw,
   Search,
@@ -24,6 +25,7 @@ import {
 } from 'lucide-react';
 import { AttachmentItem, SchoolEntityDoc } from '../lib/types';
 import { usePlatformTheme } from '../lib/useTheme';
+import { isoToIndianDisplay, parseIndianDateToIso } from '../lib/dateFormat';
 import { EmptyState, SkeletonLoader } from './DesignSystem';
 
 export * from './DesignSystem';
@@ -1026,19 +1028,45 @@ export function Modal({
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.97, y: 8 }}
               transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
-              className={`my-auto w-full ${maxWidth} max-h-[calc(100dvh-1.25rem)] sm:max-h-[90dvh] flex flex-col rounded-2xl border border-[#2c5a97] bg-gradient-to-br from-[#0e2249] to-[#08132d] shadow-[0_24px_80px_rgba(0,0,0,0.65)] overflow-hidden`}
+              className={`my-auto w-full ${maxWidth} max-h-[calc(100dvh-1.25rem)] sm:max-h-[90dvh] flex flex-col rounded-2xl border overflow-hidden ${
+                theme === 'light'
+                  ? 'border-slate-200 bg-white text-slate-900 shadow-[0_24px_64px_rgba(15,23,42,0.18)]'
+                  : 'border-[#2c5a97] bg-gradient-to-br from-[#0e2249] to-[#08132d] text-white shadow-[0_24px_80px_rgba(0,0,0,0.65)]'
+              }`}
               onMouseDown={(e) => e.stopPropagation()}
             >
-              <div className="shrink-0 flex items-start justify-between gap-4 px-4 sm:px-6 pt-4 sm:pt-5 pb-3 border-b border-[#1c396b]">
+              <div
+                className={`shrink-0 flex items-start justify-between gap-4 px-4 sm:px-6 pt-4 sm:pt-5 pb-3 border-b ${
+                  theme === 'light' ? 'border-slate-200 bg-slate-50/75' : 'border-[#1c396b]'
+                }`}
+              >
                 <div className="min-w-0">
-                  {subtitle && <p className="text-[11px] font-semibold uppercase tracking-wider text-cyan-400 truncate">{subtitle}</p>}
-                  <h2 className="text-base sm:text-lg font-bold text-white mt-0.5 truncate">{title}</h2>
+                  {subtitle && (
+                    <p
+                      className={`text-[11px] font-semibold uppercase tracking-wider truncate ${
+                        theme === 'light' ? 'text-sky-700' : 'text-cyan-400'
+                      }`}
+                    >
+                      {subtitle}
+                    </p>
+                  )}
+                  <h2
+                    className={`text-base sm:text-lg font-bold mt-0.5 truncate ${
+                      theme === 'light' ? 'text-slate-900' : 'text-white'
+                    }`}
+                  >
+                    {title}
+                  </h2>
                 </div>
                 <button
                   type="button"
                   onClick={onClose}
                   aria-label="Close modal"
-                  className="shrink-0 p-2 rounded-lg border border-[#284e84] bg-[#0b1b3d] text-slate-300 hover:text-white transition"
+                  className={`shrink-0 p-2 rounded-lg border transition cursor-pointer ${
+                    theme === 'light'
+                      ? 'border-slate-200 bg-white text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                      : 'border-[#284e84] bg-[#0b1b3d] text-slate-300 hover:text-white'
+                  }`}
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -1440,20 +1468,297 @@ export function DataTable<T>({
 
 export const PremiumTable = DataTable;
 
+export function IndianDateInput({
+  value,
+  onChange,
+  required = false,
+  disabled = false,
+  min,
+  max,
+  placeholder = 'DD/MM/YYYY',
+  className = '',
+  ariaLabel,
+  id,
+  title,
+}: {
+  value: string;
+  onChange: (isoDate: string) => void;
+  required?: boolean;
+  disabled?: boolean;
+  min?: string;
+  max?: string;
+  placeholder?: string;
+  className?: string;
+  ariaLabel?: string;
+  id?: string;
+  title?: string;
+}) {
+  const [text, setText] = useState(() => isoToIndianDisplay(value));
+
+  useEffect(() => {
+    setText(isoToIndianDisplay(value));
+  }, [value]);
+
+  function handleTextChange(raw: string) {
+    // Strip non-digit/slash chars and auto-format DD/MM/YYYY as user types
+    const cleaned = raw.replace(/[^\d/]/g, '');
+    const digits = cleaned.replace(/\//g, '').slice(0, 8);
+    let formatted = cleaned;
+    if (!cleaned.includes('/') || digits.length >= 3) {
+      if (digits.length <= 2) formatted = digits;
+      else if (digits.length <= 4) formatted = `${digits.slice(0, 2)}/${digits.slice(2)}`;
+      else formatted = `${digits.slice(0, 2)}/${digits.slice(2, 4)}/${digits.slice(4)}`;
+    }
+    setText(formatted);
+    if (!formatted.trim()) {
+      if (!required) onChange('');
+      return;
+    }
+    const iso = parseIndianDateToIso(formatted);
+    if (iso) {
+      if (min && iso < min) return;
+      if (max && iso > max) return;
+      onChange(iso);
+    }
+  }
+
+  return (
+    <div
+      className={`erp-input flex items-center gap-1.5 !pr-1.5 ${disabled ? 'opacity-60 cursor-not-allowed' : ''} ${className}`}
+      title={title}
+    >
+      <input
+        id={id}
+        type="text"
+        inputMode="numeric"
+        maxLength={10}
+        required={required}
+        disabled={disabled}
+        aria-label={ariaLabel || placeholder}
+        placeholder={placeholder}
+        value={text}
+        onChange={(e) => handleTextChange(e.target.value)}
+        onBlur={() => {
+          if (!text.trim()) {
+            if (required) setText(isoToIndianDisplay(value));
+            return;
+          }
+          const iso = parseIndianDateToIso(text);
+          if (!iso) {
+            setText(isoToIndianDisplay(value));
+          } else {
+            setText(isoToIndianDisplay(iso));
+          }
+        }}
+        className="w-full min-w-0 bg-transparent text-inherit placeholder:text-slate-400 focus:outline-none tabular-nums"
+      />
+      <span
+        className="relative inline-flex items-center justify-center w-7 h-7 rounded-lg hover:bg-cyan-500/15 text-cyan-400 shrink-0"
+        title="Choose date from calendar"
+      >
+        <Calendar className="w-3.5 h-3.5 pointer-events-none" />
+        <input
+          type="date"
+          tabIndex={-1}
+          disabled={disabled}
+          min={min}
+          max={max}
+          value={/^\d{4}-\d{2}-\d{2}$/.test(value || '') ? value : ''}
+          aria-label={`${ariaLabel || 'Date'} picker`}
+          onChange={(e) => {
+            const nextIso = e.target.value;
+            if (nextIso) {
+              onChange(nextIso);
+              setText(isoToIndianDisplay(nextIso));
+            }
+          }}
+          className="absolute inset-0 opacity-0 cursor-pointer w-full h-full disabled:cursor-not-allowed"
+        />
+      </span>
+    </div>
+  );
+}
+
+export interface KebabMenuItem {
+  key?: string;
+  label: string;
+  onClick: () => void;
+  variant?: 'default' | 'accent' | 'success' | 'warning' | 'danger';
+  tone?: 'default' | 'accent' | 'success' | 'warning' | 'danger';
+  danger?: boolean;
+  disabled?: boolean;
+  hidden?: boolean;
+}
+
+export function KebabActionMenu({
+  items,
+  actions,
+  ariaLabel,
+  label,
+  align = 'right',
+}: {
+  items?: KebabMenuItem[];
+  actions?: KebabMenuItem[];
+  ariaLabel?: string;
+  label?: string;
+  align?: 'left' | 'right';
+}) {
+  const effectiveAriaLabel = ariaLabel ?? label ?? 'More actions';
+  const { theme } = usePlatformTheme();
+  const [open, setOpen] = useState(false);
+  const [coords, setCoords] = useState<{ top: number; left: number; openUp: boolean }>({
+    top: 0,
+    left: 0,
+    openUp: false,
+  });
+  const btnRef = useRef<HTMLButtonElement | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+
+  const visibleItems = useMemo(
+    () => (items ?? actions ?? []).filter((i) => !i.hidden),
+    [items, actions],
+  );
+
+  function updatePosition() {
+    if (!btnRef.current || typeof window === 'undefined') return;
+    const rect = btnRef.current.getBoundingClientRect();
+    const menuWidth = 210;
+    const estimatedHeight = Math.min(340, visibleItems.length * 38 + 16);
+    const spaceBelow = window.innerHeight - rect.bottom;
+    const openUp = spaceBelow < estimatedHeight && rect.top > spaceBelow;
+    const rawLeft = align === 'right' ? rect.right - menuWidth : rect.left;
+    const left = Math.min(Math.max(8, rawLeft), Math.max(8, window.innerWidth - menuWidth - 8));
+    setCoords({
+      top: openUp ? rect.top - 6 : rect.bottom + 6,
+      left,
+      openUp,
+    });
+  }
+
+  useEffect(() => {
+    if (!open) return;
+    updatePosition();
+    const onResizeOrScroll = () => updatePosition();
+    const onDocDown = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (btnRef.current?.contains(target) || menuRef.current?.contains(target)) return;
+      setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false);
+    };
+    window.addEventListener('resize', onResizeOrScroll);
+    window.addEventListener('scroll', onResizeOrScroll, true);
+    document.addEventListener('mousedown', onDocDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('resize', onResizeOrScroll);
+      window.removeEventListener('scroll', onResizeOrScroll, true);
+      document.removeEventListener('mousedown', onDocDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [open, visibleItems.length]);
+
+  if (visibleItems.length === 0) return null;
+
+  const menuNode = open ? (
+    <div className={theme === 'light' ? 'erp-theme-scope' : ''} data-no-row-click="true">
+      <div
+        ref={menuRef}
+        role="menu"
+        data-no-row-click="true"
+        onClick={(e) => e.stopPropagation()}
+        onMouseDown={(e) => e.stopPropagation()}
+        style={{
+          position: 'fixed',
+          left: coords.left,
+          width: 210,
+          top: coords.openUp ? undefined : coords.top,
+          bottom: coords.openUp && typeof window !== 'undefined' ? window.innerHeight - coords.top : undefined,
+        }}
+        className="z-[195] rounded-xl border border-[#2b548f] bg-[#081737] shadow-[0_18px_45px_rgba(2,6,23,0.45)] p-1.5 space-y-0.5"
+      >
+        {visibleItems.map((item, idx) => {
+          const effectiveVariant = item.variant ?? item.tone ?? (item.danger ? 'danger' : 'default');
+          const variantCls =
+            effectiveVariant === 'danger'
+              ? 'text-rose-300 hover:bg-rose-500/15'
+              : effectiveVariant === 'success'
+                ? 'text-emerald-300 hover:bg-emerald-500/15'
+                : effectiveVariant === 'warning'
+                  ? 'text-amber-300 hover:bg-amber-500/15'
+                  : effectiveVariant === 'accent'
+                    ? 'text-cyan-300 hover:bg-cyan-500/15'
+                    : 'text-slate-200 hover:bg-[#112858]';
+          return (
+            <button
+              key={item.key || `${idx}-${item.label}`}
+              type="button"
+              role="menuitem"
+              disabled={item.disabled}
+              onClick={(e) => {
+                e.stopPropagation();
+                if (item.disabled) return;
+                setOpen(false);
+                item.onClick();
+              }}
+              className={`w-full px-3 py-2 rounded-lg text-left text-xs font-semibold transition flex items-center justify-between gap-2 disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer ${variantCls}`}
+            >
+              <span className="truncate">{item.label}</span>
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  ) : null;
+
+  return (
+    <div className="inline-flex justify-end" data-no-row-click="true">
+      <button
+        ref={btnRef}
+        type="button"
+        aria-label={effectiveAriaLabel}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        data-no-row-click="true"
+        onClick={(e) => {
+          e.stopPropagation();
+          setOpen((v) => !v);
+        }}
+        className={`inline-flex items-center justify-center w-8 h-8 rounded-lg border transition cursor-pointer ${
+          theme === 'light'
+            ? 'border-slate-300 bg-white text-slate-700 hover:border-sky-500 hover:bg-sky-50 hover:text-sky-700'
+            : 'border-[#284f86] bg-[#091838] text-slate-300 hover:border-cyan-400 hover:text-cyan-300'
+        }`}
+        title={effectiveAriaLabel}
+      >
+        <MoreVertical className="w-4 h-4" />
+      </button>
+      {typeof document !== 'undefined' && menuNode ? createPortal(menuNode, document.body) : null}
+    </div>
+  );
+}
+
 export function CustomFieldInputs({
   fields,
   entityType,
   values,
   onChange,
+  excludeFieldKeys = [],
 }: {
   fields: Array<SchoolEntityDoc<any>>;
   entityType: string;
   values: Record<string, any>;
   onChange: (next: Record<string, any>) => void;
+  excludeFieldKeys?: string[];
 }) {
-  const activeFields = fields.filter(
-    (f) => f.status === 'ACTIVE' && String(f.payload?.entityType || '').toLowerCase() === entityType.toLowerCase(),
-  );
+  const excluded = new Set(excludeFieldKeys.map((k) => k.toLowerCase()));
+  const activeFields = fields.filter((f) => {
+    if (f.status !== 'ACTIVE') return false;
+    if (String(f.payload?.entityType || '').toLowerCase() !== entityType.toLowerCase()) return false;
+    const key = String(f.payload?.fieldKey || f.id).toLowerCase();
+    return !excluded.has(key);
+  });
   if (!activeFields.length) return null;
 
   return (
@@ -1464,19 +1769,24 @@ export function CustomFieldInputs({
           const f = field.payload || {};
           const key = f.fieldKey || field.id;
           const val = values[key] ?? '';
+          const rawLabel = String(f.label || '').trim();
+          const displayLabel =
+            key === 'apaar_pen_id' || rawLabel.toUpperCase() === 'APAAR / PEN ID'
+              ? 'Aadhaar Number (Optional)'
+              : rawLabel;
           return (
             <label key={field.id} className="block text-xs text-slate-300 space-y-1">
               <span>
-                {f.label} {f.required ? '*' : ''}
+                {displayLabel} {f.required ? '*' : ''}
               </span>
               {f.fieldType === 'select' ? (
                 <select
                   required={Boolean(f.required)}
                   value={val}
                   onChange={(e) => onChange({ ...values, [key]: e.target.value })}
-                  className="w-full h-10 rounded-xl border border-[#2a4f83] bg-[#081530] px-3 text-sm text-white"
+                  className="erp-input"
                 >
-                  <option value="">Select {f.label}</option>
+                  <option value="">Select {displayLabel}</option>
                   {String(f.options || '')
                     .split(',')
                     .map((o) => o.trim())
@@ -1487,14 +1797,21 @@ export function CustomFieldInputs({
                       </option>
                     ))}
                 </select>
+              ) : f.fieldType === 'date' ? (
+                <IndianDateInput
+                  required={Boolean(f.required)}
+                  value={String(val || '')}
+                  onChange={(iso) => onChange({ ...values, [key]: iso })}
+                  ariaLabel={displayLabel}
+                />
               ) : (
                 <input
-                  type={f.fieldType === 'number' ? 'number' : f.fieldType === 'date' ? 'date' : 'text'}
+                  type={f.fieldType === 'number' ? 'number' : 'text'}
                   required={Boolean(f.required)}
                   value={val}
                   onChange={(e) => onChange({ ...values, [key]: e.target.value })}
-                  placeholder={f.placeholder || `Enter ${f.label}`}
-                  className="w-full h-10 rounded-xl border border-[#2a4f83] bg-[#081530] px-3 text-sm text-white"
+                  placeholder={f.placeholder || `Enter ${displayLabel}`}
+                  className="erp-input"
                 />
               )}
             </label>
@@ -1550,30 +1867,377 @@ export async function compressAttachmentFile(file: File): Promise<{
   return { mimeType: file.type || 'application/octet-stream', dataUrl };
 }
 
+function AttachmentCategoryDropdown({
+  value,
+  categories,
+  presetSet,
+  onSelect,
+  onCreateCustom,
+  onRemoveCustom,
+}: {
+  value: string;
+  categories: string[];
+  presetSet: Set<string>;
+  onSelect: (cat: string) => void;
+  onCreateCustom: (label: string) => void;
+  onRemoveCustom: (label: string) => void;
+}) {
+  const { theme } = usePlatformTheme();
+  const [open, setOpen] = useState(false);
+  const [search, setSearch] = useState('');
+  const [coords, setCoords] = useState<{ top: number; left: number; width: number; openUp: boolean }>({
+    top: 0,
+    left: 0,
+    width: 270,
+    openUp: false,
+  });
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+
+  function updatePosition() {
+    if (!triggerRef.current || typeof window === 'undefined') return;
+    const rect = triggerRef.current.getBoundingClientRect();
+    const spaceBelow = window.innerHeight - rect.bottom;
+    const openUp = spaceBelow < 280 && rect.top > spaceBelow;
+    const width = Math.max(rect.width, 270);
+    const maxLeft = Math.max(8, window.innerWidth - width - 8);
+    setCoords({
+      top: openUp ? rect.top - 6 : rect.bottom + 6,
+      left: Math.min(Math.max(8, rect.left), maxLeft),
+      width: Math.min(width, window.innerWidth - 16),
+      openUp,
+    });
+  }
+
+  useEffect(() => {
+    if (!open) return;
+    updatePosition();
+    const onResizeOrScroll = () => updatePosition();
+    const onOutside = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (triggerRef.current?.contains(target) || menuRef.current?.contains(target)) return;
+      setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false);
+    };
+    window.addEventListener('resize', onResizeOrScroll);
+    window.addEventListener('scroll', onResizeOrScroll, true);
+    document.addEventListener('mousedown', onOutside);
+    window.addEventListener('keydown', onKey);
+    const t = window.setTimeout(() => inputRef.current?.focus(), 20);
+    return () => {
+      window.removeEventListener('resize', onResizeOrScroll);
+      window.removeEventListener('scroll', onResizeOrScroll, true);
+      document.removeEventListener('mousedown', onOutside);
+      window.removeEventListener('keydown', onKey);
+      window.clearTimeout(t);
+    };
+  }, [open]);
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return categories;
+    return categories.filter((c) => c.toLowerCase().includes(q));
+  }, [categories, search]);
+
+  const customCats = filtered.filter((c) => !presetSet.has(c.toLowerCase()));
+  const defaultCats = filtered.filter((c) => presetSet.has(c.toLowerCase()));
+  const exactExists = categories.some((c) => c.trim().toLowerCase() === search.trim().toLowerCase());
+
+  function commitCustom() {
+    const clean = search.trim();
+    if (!clean) {
+      inputRef.current?.focus();
+      return;
+    }
+    onCreateCustom(clean);
+    setSearch('');
+    setOpen(false);
+  }
+
+  const menuContent = open ? (
+    <div className={theme === 'light' ? 'erp-theme-scope' : ''}>
+      <div
+        ref={menuRef}
+        style={{
+          position: 'fixed',
+          left: coords.left,
+          width: coords.width,
+          top: coords.openUp ? undefined : coords.top,
+          bottom: coords.openUp && typeof window !== 'undefined' ? window.innerHeight - coords.top : undefined,
+        }}
+        onMouseDown={(e) => e.stopPropagation()}
+        className={`z-[220] rounded-xl border shadow-2xl overflow-hidden ${
+          theme === 'light'
+            ? 'border-slate-200 bg-white text-slate-900'
+            : 'border-[#2a5492] bg-[#081530] text-slate-100'
+        }`}
+      >
+        <div
+          className={`p-2 border-b space-y-1.5 ${
+            theme === 'light' ? 'border-slate-200 bg-slate-50' : 'border-[#1c396b] bg-[#0b1c40]'
+          }`}
+        >
+          <div className="flex items-center gap-1.5">
+            <input
+              ref={inputRef}
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  commitCustom();
+                }
+              }}
+              placeholder="Search or add custom type…"
+              className="erp-input !h-8 !text-xs flex-1"
+            />
+            <button
+              type="button"
+              onClick={commitCustom}
+              className={`h-8 px-2.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-1 shrink-0 transition cursor-pointer ${
+                theme === 'light'
+                  ? 'border-sky-300 bg-sky-50 text-sky-700 hover:bg-sky-100'
+                  : 'border-cyan-400/45 bg-cyan-500/20 text-cyan-200 hover:bg-cyan-500/30'
+              }`}
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Add</span>
+            </button>
+          </div>
+          {search.trim() && !exactExists && (
+            <p className={`text-[10px] px-0.5 ${theme === 'light' ? 'text-sky-700' : 'text-cyan-300'}`}>
+              Click <b>+ Add</b> to create &ldquo;{search.trim()}&rdquo; as a document type.
+            </p>
+          )}
+        </div>
+
+        <div className={`max-h-56 overflow-y-auto divide-y ${theme === 'light' ? 'divide-slate-100' : 'divide-[#132952]'}`}>
+          {filtered.length === 0 ? (
+            <div className="px-3 py-4 text-center text-xs text-slate-400">
+              No matching document type. Click <b>+ Add</b> above to create &ldquo;{search.trim()}&rdquo;.
+            </div>
+          ) : (
+            <>
+              {customCats.length > 0 && (
+                <div>
+                  <div
+                    className={`px-3 py-1 text-[10px] font-semibold uppercase tracking-wider ${
+                      theme === 'light' ? 'bg-indigo-50 text-indigo-700' : 'bg-[#0c1d42]/80 text-indigo-300'
+                    }`}
+                  >
+                    Custom Document Types
+                  </div>
+                  {customCats.map((cat) => {
+                    const selected = cat === value;
+                    return (
+                      <div
+                        key={cat}
+                        className={`flex items-center justify-between gap-2 px-2.5 py-2 text-xs transition ${
+                          selected
+                            ? theme === 'light'
+                              ? 'bg-sky-50 text-sky-900 font-semibold'
+                              : 'bg-cyan-500/15 text-white'
+                            : theme === 'light'
+                              ? 'text-slate-700 hover:bg-slate-50'
+                              : 'text-slate-200 hover:bg-[#102652]'
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onSelect(cat);
+                            setOpen(false);
+                          }}
+                          className="flex-1 text-left flex items-center gap-2 min-w-0 cursor-pointer"
+                        >
+                          <Check
+                            className={`w-3.5 h-3.5 shrink-0 ${
+                              selected ? (theme === 'light' ? 'text-sky-600' : 'text-cyan-400') : 'opacity-0'
+                            }`}
+                          />
+                          <span className="truncate">{cat}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onRemoveCustom(cat);
+                          }}
+                          title={`Remove custom type ${cat}`}
+                          className="p-1 rounded hover:bg-rose-500/15 text-rose-500 shrink-0"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+              {defaultCats.length > 0 && (
+                <div>
+                  {customCats.length > 0 && (
+                    <div
+                      className={`px-3 py-1 text-[10px] font-semibold uppercase tracking-wider ${
+                        theme === 'light' ? 'bg-slate-50 text-slate-500' : 'bg-[#0c1d42]/80 text-slate-400'
+                      }`}
+                    >
+                      Standard Document Types
+                    </div>
+                  )}
+                  {defaultCats.map((cat) => {
+                    const selected = cat === value;
+                    return (
+                      <button
+                        key={cat}
+                        type="button"
+                        onClick={() => {
+                          onSelect(cat);
+                          setOpen(false);
+                        }}
+                        className={`w-full flex items-center gap-2 px-2.5 py-2 text-xs text-left transition cursor-pointer ${
+                          selected
+                            ? theme === 'light'
+                              ? 'bg-sky-50 text-sky-900 font-semibold'
+                              : 'bg-cyan-500/15 text-white'
+                            : theme === 'light'
+                              ? 'text-slate-700 hover:bg-slate-50'
+                              : 'text-slate-200 hover:bg-[#102652]'
+                        }`}
+                      >
+                        <Check
+                          className={`w-3.5 h-3.5 shrink-0 ${
+                            selected ? (theme === 'light' ? 'text-sky-600' : 'text-cyan-400') : 'opacity-0'
+                          }`}
+                        />
+                        <span className="truncate">{cat}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  ) : null;
+
+  return (
+    <>
+      <button
+        ref={triggerRef}
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        aria-label="Select document type"
+        aria-expanded={open}
+        className={`w-full h-9 rounded-lg border px-2.5 text-xs flex items-center justify-between gap-2 text-left transition cursor-pointer ${
+          theme === 'light'
+            ? 'border-slate-300 bg-white text-slate-900 hover:border-sky-400'
+            : 'border-[#284f84] bg-[#0a1a3a] text-white hover:border-cyan-400'
+        }`}
+      >
+        <span className="truncate font-medium">{value || 'Select Document Type'}</span>
+        <ChevronDown className={`w-3.5 h-3.5 shrink-0 transition-transform ${open ? 'rotate-180' : ''}`} />
+      </button>
+      {typeof document !== 'undefined' && menuContent ? createPortal(menuContent, document.body) : menuContent}
+    </>
+  );
+}
+
 export function MultiAttachmentInput({
   attachments,
   onChange,
-  presetCategories = ['Passport Photo', 'ID Proof', 'Certificate', 'Bill / Receipt', 'Other'],
+  presetCategories = ['Passport Photo', 'Aadhaar Card', 'ID Proof', 'Certificate', 'Bill / Receipt', 'Other'],
   title = 'Photos, Certificates & Bills',
   maxTotalBytes = 440000,
+  storageKey = 'default',
 }: {
   attachments: AttachmentItem[];
   onChange: (next: AttachmentItem[]) => void;
   presetCategories?: string[];
   title?: string;
   maxTotalBytes?: number;
+  storageKey?: string;
 }) {
-  const [category, setCategory] = useState(presetCategories[0] || 'Other');
-  const [label, setLabel] = useState('');
+  const { theme } = usePlatformTheme();
+  const lsKey = `educore_custom_multi_doc_${storageKey}`;
+  const [customCategories, setCustomCategories] = useState<string[]>(() => {
+    if (typeof window === 'undefined') return [];
+    try {
+      const raw = window.localStorage.getItem(lsKey);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : [];
+    } catch {
+      return [];
+    }
+  });
+  const [uploadSlots, setUploadSlots] = useState<Array<{ rowId: string; category: string; label: string }>>(() => [
+    { rowId: 'slot_1', category: presetCategories[0] || 'Other', label: '' },
+  ]);
   const [err, setErr] = useState('');
-  const [busy, setBusy] = useState(false);
+  const [busySlotId, setBusySlotId] = useState<string | null>(null);
   const [previewItem, setPreviewItem] = useState<AttachmentItem | null>(null);
-  const inputRef = React.useRef<HTMLInputElement | null>(null);
 
-  async function handleFiles(files: FileList | null) {
+  const presetSet = useMemo(() => new Set(presetCategories.map((c) => c.toLowerCase())), [presetCategories]);
+
+  const allCategories = useMemo(() => {
+    const existing = attachments.map((a) => a.category).filter(Boolean);
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const item of [...presetCategories, ...customCategories, ...existing]) {
+      const k = item.trim();
+      if (!k || seen.has(k.toLowerCase())) continue;
+      seen.add(k.toLowerCase());
+      out.push(k);
+    }
+    return out;
+  }, [presetCategories, customCategories, attachments]);
+
+  function persistCustom(next: string[]) {
+    setCustomCategories(next);
+    try {
+      window.localStorage.setItem(lsKey, JSON.stringify(next));
+    } catch {
+      // Ignore quota errors
+    }
+  }
+
+  function handleCreateCustomForSlot(slotId: string, label: string) {
+    const clean = label.trim();
+    if (!clean) return;
+    if (!allCategories.some((c) => c.toLowerCase() === clean.toLowerCase())) {
+      persistCustom([...customCategories, clean]);
+    }
+    setUploadSlots((prev) => prev.map((s) => (s.rowId === slotId ? { ...s, category: clean } : s)));
+  }
+
+  function handleRemoveCustomType(label: string) {
+    persistCustom(customCategories.filter((c) => c.toLowerCase() !== label.toLowerCase()));
+  }
+
+  function addUploadSlot() {
+    const used = new Set([...attachments.map((a) => a.category), ...uploadSlots.map((s) => s.category)]);
+    const nextSuggested = allCategories.find((c) => !used.has(c)) || allCategories[0] || 'Other';
+    setUploadSlots((prev) => [
+      ...prev,
+      {
+        rowId: `slot_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
+        category: nextSuggested,
+        label: '',
+      },
+    ]);
+  }
+
+  async function handleFilesForSlot(slotId: string, files: FileList | null) {
     if (!files?.length) return;
+    const slot = uploadSlots.find((s) => s.rowId === slotId);
+    if (!slot) return;
     setErr('');
-    setBusy(true);
+    setBusySlotId(slotId);
     try {
       const next = [...attachments];
       let runningBytes = next.reduce((sum, a) => sum + (a.dataUrl?.length || 0), 0);
@@ -1585,8 +2249,8 @@ export function MultiAttachmentInput({
         runningBytes += compressed.dataUrl.length;
         next.push({
           id: `att_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
-          category,
-          label: label.trim() || category,
+          category: slot.category,
+          label: slot.label.trim() || slot.category,
           fileName: file.name,
           mimeType: compressed.mimeType,
           dataUrl: compressed.dataUrl,
@@ -1594,107 +2258,170 @@ export function MultiAttachmentInput({
         });
       }
       onChange(next);
-      setLabel('');
-      if (inputRef.current) inputRef.current.value = '';
+      // Advance this slot smoothly to the next unused category so user can keep uploading one after another
+      const nextUsed = new Set(next.map((a) => a.category));
+      const suggestedNext = allCategories.find((c) => !nextUsed.has(c)) || slot.category;
+      setUploadSlots((prev) =>
+        prev.map((s) => (s.rowId === slotId ? { ...s, category: suggestedNext, label: '' } : s)),
+      );
     } catch (e: any) {
       setErr(e?.message || 'Could not attach file.');
     } finally {
-      setBusy(false);
+      setBusySlotId(null);
     }
   }
 
   return (
-    <div className="col-span-full pt-3 mt-1 border-t border-[#1e3d72] space-y-3">
+    <div
+      className={`col-span-full pt-3 mt-1 border-t space-y-3 ${
+        theme === 'light' ? 'border-slate-200' : 'border-[#1e3d72]'
+      }`}
+    >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <p className="text-xs font-semibold uppercase tracking-wider text-cyan-300 flex items-center gap-1.5">
+          <p
+            className={`text-xs font-semibold uppercase tracking-wider flex items-center gap-1.5 ${
+              theme === 'light' ? 'text-sky-700' : 'text-cyan-300'
+            }`}
+          >
             <ImagePlus className="w-3.5 h-3.5" /> {title}
           </p>
-          <p className="text-[11px] text-slate-400">Add multiple photos, degrees, certificates or expense bills.</p>
+          <p className={`text-[11px] ${theme === 'light' ? 'text-slate-600' : 'text-slate-400'}`}>
+            Pick a document type or add your own custom type inside the dropdown, upload sequentially, or delete anytime.
+          </p>
         </div>
-        <span className="text-[11px] text-slate-400 tabular-nums">{attachments.length} attached</span>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={addUploadSlot}
+            className="erp-btn-secondary !py-1 !px-2.5 text-[11px]"
+          >
+            <Plus className="w-3.5 h-3.5" /> Add Document Row
+          </button>
+          <span className={`text-[11px] font-semibold tabular-nums ${theme === 'light' ? 'text-slate-600' : 'text-slate-400'}`}>
+            {attachments.length} attached
+          </span>
+        </div>
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center rounded-xl border border-[#24497d] bg-[#07132c] p-2.5">
-        <select
-          value={category}
-          onChange={(e) => setCategory(e.target.value)}
-          className="sm:col-span-4 h-9 rounded-lg border border-[#284f84] bg-[#0a1a3a] px-2.5 text-xs text-white"
-        >
-          {presetCategories.map((c) => (
-            <option key={c} value={c}>
-              {c}
-            </option>
-          ))}
-        </select>
-        <input
-          value={label}
-          onChange={(e) => setLabel(e.target.value)}
-          placeholder="Optional title (e.g. B.Ed Degree)"
-          className="sm:col-span-5 h-9 rounded-lg border border-[#284f84] bg-[#0a1a3a] px-2.5 text-xs text-white placeholder:text-slate-500"
-        />
-        <label className="sm:col-span-3 h-9 inline-flex items-center justify-center gap-1.5 px-3 rounded-lg bg-gradient-to-r from-[#0ba7ff] to-[#6366f1] text-white text-xs font-semibold cursor-pointer hover:brightness-110 transition">
-          <Plus className="w-3.5 h-3.5" />
-          <span>{busy ? 'Adding…' : '+ Add Photo / Doc'}</span>
-          <input
-            ref={inputRef}
-            type="file"
-            accept="image/*,.pdf"
-            multiple
-            disabled={busy}
-            onChange={(e) => handleFiles(e.target.files)}
-            className="hidden"
-          />
-        </label>
+      <div className="space-y-2">
+        {uploadSlots.map((slot, idx) => (
+          <div
+            key={slot.rowId}
+            className={`grid grid-cols-1 sm:grid-cols-12 gap-2 items-center rounded-xl border p-2.5 ${
+              theme === 'light' ? 'border-slate-200 bg-slate-50/90' : 'border-[#24497d] bg-[#07132c]'
+            }`}
+          >
+            <div className="sm:col-span-4">
+              <AttachmentCategoryDropdown
+                value={slot.category}
+                categories={allCategories}
+                presetSet={presetSet}
+                onSelect={(cat) =>
+                  setUploadSlots((prev) => prev.map((s) => (s.rowId === slot.rowId ? { ...s, category: cat } : s)))
+                }
+                onCreateCustom={(lbl) => handleCreateCustomForSlot(slot.rowId, lbl)}
+                onRemoveCustom={handleRemoveCustomType}
+              />
+            </div>
+            <input
+              value={slot.label}
+              onChange={(e) =>
+                setUploadSlots((prev) => prev.map((s) => (s.rowId === slot.rowId ? { ...s, label: e.target.value } : s)))
+              }
+              placeholder="Optional title (e.g. Front & Back)"
+              className="erp-input !h-9 sm:col-span-5 text-xs"
+            />
+            <div className="sm:col-span-3 flex items-center gap-1.5">
+              <label className="flex-1 h-9 inline-flex items-center justify-center gap-1.5 px-3 rounded-lg bg-gradient-to-r from-[#0ba7ff] to-[#6366f1] text-white text-xs font-semibold cursor-pointer hover:brightness-110 transition whitespace-nowrap">
+                <Plus className="w-3.5 h-3.5 shrink-0" />
+                <span>{busySlotId === slot.rowId ? 'Adding…' : 'Upload Photo / Doc'}</span>
+                <input
+                  type="file"
+                  accept="image/*,.pdf"
+                  multiple
+                  disabled={busySlotId === slot.rowId}
+                  onChange={(e) => {
+                    handleFilesForSlot(slot.rowId, e.target.files);
+                    e.currentTarget.value = '';
+                  }}
+                  className="hidden"
+                />
+              </label>
+              {uploadSlots.length > 1 && idx > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setUploadSlots((prev) => prev.filter((s) => s.rowId !== slot.rowId))}
+                  title="Remove empty row"
+                  aria-label="Remove empty upload row"
+                  className="h-9 px-2 rounded-lg border border-rose-400/40 text-rose-500 hover:bg-rose-500/10 shrink-0"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+          </div>
+        ))}
       </div>
 
-      {err && <p className="text-xs text-rose-300 bg-rose-500/10 border border-rose-500/30 rounded-lg px-3 py-1.5">{err}</p>}
+      {err && <p className="text-xs text-rose-500 bg-rose-500/10 border border-rose-500/30 rounded-lg px-3 py-1.5">{err}</p>}
 
       {attachments.length > 0 && (
         <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2.5">
           {attachments.map((att) => {
             const isImg = att.mimeType.startsWith('image/') || att.dataUrl.startsWith('data:image/');
             return (
-              <div key={att.id} className="flex items-center gap-2.5 rounded-xl border border-[#23487d] bg-[#091736] p-2">
+              <div
+                key={att.id}
+                onClick={() => setPreviewItem(att)}
+                className={`flex items-center gap-2.5 rounded-xl border p-2.5 cursor-pointer transition ${
+                  theme === 'light'
+                    ? 'border-slate-200 bg-white hover:border-sky-400 shadow-xs'
+                    : 'border-[#23487d] bg-[#091736] hover:border-cyan-400/60'
+                }`}
+              >
                 {isImg ? (
                   <img
                     src={att.dataUrl}
                     alt={att.label}
-                    onClick={() => setPreviewItem(att)}
-                    className="w-11 h-11 rounded-lg object-cover border border-[#315f9e] cursor-pointer shrink-0"
+                    className={`w-11 h-11 rounded-lg object-cover border shrink-0 ${
+                      theme === 'light' ? 'border-slate-200' : 'border-[#315f9e]'
+                    }`}
                   />
                 ) : (
-                  <button
-                    type="button"
-                    onClick={() => setPreviewItem(att)}
-                    className="w-11 h-11 rounded-lg bg-indigo-500/15 border border-indigo-400/30 flex items-center justify-center text-indigo-300 shrink-0"
+                  <div
+                    className={`w-11 h-11 rounded-lg border flex items-center justify-center shrink-0 ${
+                      theme === 'light'
+                        ? 'bg-indigo-50 border-indigo-200 text-indigo-600'
+                        : 'bg-indigo-500/15 border-indigo-400/30 text-indigo-300'
+                    }`}
                   >
                     <FileText className="w-5 h-5" />
-                  </button>
+                  </div>
                 )}
                 <div className="min-w-0 flex-1">
-                  <p className="text-xs font-semibold text-white truncate">{att.label || att.category}</p>
-                  <p className="text-[10px] text-cyan-300 truncate">{att.category}</p>
-                  <p className="text-[10px] text-slate-400 truncate">{att.fileName}</p>
+                  <p className={`text-xs font-semibold truncate ${theme === 'light' ? 'text-slate-900' : 'text-white'}`}>
+                    {att.label || att.category}
+                  </p>
+                  <p className={`text-[10px] font-medium truncate ${theme === 'light' ? 'text-sky-700' : 'text-cyan-300'}`}>
+                    {att.category}
+                  </p>
+                  <p className={`text-[10px] truncate ${theme === 'light' ? 'text-slate-500' : 'text-slate-400'}`}>
+                    {att.fileName}
+                  </p>
                 </div>
-                <div className="flex items-center gap-1">
-                  <button
-                    type="button"
-                    onClick={() => setPreviewItem(att)}
-                    title="View"
-                    className="p-1.5 rounded-lg bg-[#0d2149] text-cyan-300 hover:text-white"
-                  >
-                    <Eye className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onChange(attachments.filter((a) => a.id !== att.id))}
-                    title="Remove"
-                    className="p-1.5 rounded-lg bg-rose-500/15 text-rose-300 hover:bg-rose-500/25"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onChange(attachments.filter((a) => a.id !== att.id));
+                  }}
+                  title="Delete document"
+                  aria-label={`Delete ${att.label || att.category}`}
+                  className="p-1.5 rounded-lg bg-rose-500/15 text-rose-500 hover:bg-rose-500/25 shrink-0 cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
               </div>
             );
           })}
@@ -1705,13 +2432,13 @@ export function MultiAttachmentInput({
         {previewItem && (
           <div className="space-y-3">
             {previewItem.mimeType.startsWith('image/') || previewItem.dataUrl.startsWith('data:image/') ? (
-              <img src={previewItem.dataUrl} alt={previewItem.label} className="w-full max-h-[65vh] object-contain rounded-xl border border-[#24497d] bg-[#061026]" />
+              <img src={previewItem.dataUrl} alt={previewItem.label} className="w-full max-h-[65vh] object-contain rounded-xl border border-slate-200 bg-slate-50" />
             ) : (
-              <iframe src={previewItem.dataUrl} title={previewItem.label} className="w-full h-[60vh] rounded-xl border border-[#24497d] bg-white" />
+              <iframe src={previewItem.dataUrl} title={previewItem.label} className="w-full h-[60vh] rounded-xl border border-slate-200 bg-white" />
             )}
-            <div className="flex items-center justify-between text-xs text-slate-400">
+            <div className="flex items-center justify-between text-xs text-slate-500">
               <span>{previewItem.fileName}</span>
-              <a href={previewItem.dataUrl} download={previewItem.fileName} className="px-3 py-1.5 rounded-lg bg-cyan-500/15 border border-cyan-400/30 text-cyan-200 font-semibold">
+              <a href={previewItem.dataUrl} download={previewItem.fileName} className="erp-btn-secondary !py-1.5 !px-3 text-xs">
                 Download File
               </a>
             </div>

@@ -24,7 +24,14 @@ import {
   SENIOR_STREAMS,
 } from '../../lib/academicCatalog';
 import { AttachmentItem, SchoolEntityDoc } from '../../lib/types';
-import { CustomFieldInputs, formatMoney, Modal, MultiAttachmentInput, SearchableSelect } from '../../components/UiPrimitives';
+import {
+  CustomFieldInputs,
+  formatMoney,
+  IndianDateInput,
+  Modal,
+  MultiAttachmentInput,
+  SearchableSelect,
+} from '../../components/UiPrimitives';
 
 export interface StudentOnboardingSubmitData {
   name: string;
@@ -32,6 +39,7 @@ export interface StudentOnboardingSubmitData {
   rollNo: string;
   admissionType: 'New Admission' | 'Transfer' | 'Re-Admission';
   academicSession: string;
+  previousSchool: string;
   classSelection: string; // existing classId OR `catalog:<gradeKey>`
   selectedClassOption: MergedClassOption | null;
   section: string;
@@ -75,6 +83,7 @@ import { useSchoolModules } from '../../lib/ModuleAccessContext';
 
 interface StudentOnboardingModalProps {
   open: boolean;
+  mode?: 'student' | 'admission';
   editing: SchoolEntityDoc<any> | null;
   classes: Array<SchoolEntityDoc<any>>;
   feeStructures: Array<SchoolEntityDoc<any>>;
@@ -98,6 +107,7 @@ const STEPS = [
 
 export function StudentOnboardingModal({
   open,
+  mode = 'student',
   editing,
   classes,
   feeStructures,
@@ -112,6 +122,7 @@ export function StudentOnboardingModal({
   onClose,
   onSubmit,
 }: StudentOnboardingModalProps) {
+  const isAdmissionMode = mode === 'admission';
   const { isModuleEnabled } = useSchoolModules();
   const hostelEnabled = isModuleEnabled('hostel');
   const messEnabled = isModuleEnabled('mess');
@@ -133,6 +144,7 @@ export function StudentOnboardingModal({
     rollNo: '',
     admissionType: 'New Admission' as 'New Admission' | 'Transfer' | 'Re-Admission',
     academicSession: '2026-27',
+    previousSchool: '',
     classSelection: '',
     section: 'A',
     gender: 'Male',
@@ -161,7 +173,7 @@ export function StudentOnboardingModal({
     examLabFee: '0',
     concession: '0',
     billingFrequency: 'Monthly',
-    createFeeDemand: true,
+    createFeeDemand: !isAdmissionMode,
     collectInitialNow: false,
     initialPaidAmount: '0',
     paymentMode: 'UPI',
@@ -181,21 +193,23 @@ export function StudentOnboardingModal({
       const p = editing.payload || {};
       const matchedOpt =
         mergedClassOptions.find((o) => o.existingClassId && o.existingClassId === p.classId) ||
-        mergedClassOptions.find((o) => o.gradeName.toLowerCase() === String(p.className || '').toLowerCase()) ||
+        mergedClassOptions.find((o) => o.value === p.classId) ||
+        mergedClassOptions.find((o) => o.gradeName.toLowerCase() === String(p.baseClassName || p.className || '').toLowerCase()) ||
         null;
 
       setFeesTouched(true);
       setState({
-        name: p.name || '',
+        name: p.name || p.applicantName || '',
         admissionNo: p.admissionNo || '',
         rollNo: p.rollNo || '',
         admissionType: p.admissionType || 'New Admission',
         academicSession: p.academicSession || '2026-27',
+        previousSchool: p.previousSchool || '',
         classSelection: matchedOpt?.value || p.classId || '',
         section: p.section || matchedOpt?.section || 'A',
         gender: p.gender || 'Male',
         dob: p.dob || '',
-        bloodGroup: p.bloodGroup || '',
+        bloodGroup: p.bloodGroup || p.custom?.blood_group || '',
         phone: p.phone || '',
         address: p.address || '',
         streamKey: p.streamKey || '',
@@ -235,6 +249,7 @@ export function StudentOnboardingModal({
         rollNo: '',
         admissionType: 'New Admission',
         academicSession: '2026-27',
+        previousSchool: '',
         classSelection: '',
         section: 'A',
         gender: 'Male',
@@ -263,7 +278,7 @@ export function StudentOnboardingModal({
         examLabFee: '0',
         concession: '0',
         billingFrequency: 'Monthly',
-        createFeeDemand: true,
+        createFeeDemand: !isAdmissionMode,
         collectInitialNow: false,
         initialPaidAmount: '0',
         paymentMode: 'UPI',
@@ -272,7 +287,7 @@ export function StudentOnboardingModal({
         custom: {},
       });
     }
-  }, [open, editing]);
+  }, [open, editing, isAdmissionMode]);
 
   const selectedClassOption = useMemo(
     () => mergedClassOptions.find((o) => o.value === state.classSelection) || null,
@@ -482,6 +497,7 @@ export function StudentOnboardingModal({
       rollNo: state.rollNo.trim(),
       admissionType: state.admissionType,
       academicSession: state.academicSession,
+      previousSchool: state.previousSchool.trim(),
       classSelection: state.classSelection,
       selectedClassOption,
       section: state.section.trim() || 'A',
@@ -512,8 +528,8 @@ export function StudentOnboardingModal({
       examLabFee: feeNumbers.examLabFee,
       concession: feeNumbers.concession,
       billingFrequency: state.billingFrequency,
-      createFeeDemand: !editing && state.createFeeDemand,
-      collectInitialNow: !editing && state.createFeeDemand && state.collectInitialNow,
+      createFeeDemand: !isAdmissionMode && !editing && state.createFeeDemand,
+      collectInitialNow: !isAdmissionMode && !editing && state.createFeeDemand && state.collectInitialNow,
       initialPaidAmount: Math.min(feeNumbers.netPayable, Math.max(0, Number(state.initialPaidAmount) || 0)),
       paymentMode: state.paymentMode,
       paymentRef: state.paymentRef.trim(),
@@ -528,10 +544,18 @@ export function StudentOnboardingModal({
     transportEnabled ? 'Transport' : '',
   ].filter(Boolean);
 
+  const modalTitle = isAdmissionMode
+    ? editing
+      ? `Update Admission — ${editing.payload?.applicantName || editing.payload?.name || 'Applicant'}`
+      : 'New Admission Application'
+    : editing
+      ? `Update Student — ${editing.payload?.name}`
+      : 'Student Admission & Onboarding';
+
   return (
     <Modal
       open={open}
-      title={editing ? `Update Student — ${editing.payload?.name}` : 'Student Admission & Onboarding'}
+      title={modalTitle}
       subtitle={`Complete Nursery to Class 12 Enrollment · ${facilitySubtitleParts.join(', ')} & Class Fee Breakdown`}
       onClose={onClose}
       maxWidth="max-w-4xl"
@@ -547,20 +571,20 @@ export function StudentOnboardingModal({
               key={s.id}
               type="button"
               onClick={() => setStep(s.id)}
-              className={`flex items-center gap-2.5 px-3 py-2.5 rounded-xl border text-left transition ${
+              className={`flex items-center gap-2.5 px-3 py-2.5 rounded-xl border text-left transition cursor-pointer ${
                 active
-                  ? 'border-cyan-400/70 bg-gradient-to-r from-cyan-500/15 to-indigo-500/15 text-white shadow-[0_0_20px_rgba(34,211,238,0.14)]'
+                  ? 'border-sky-500 bg-sky-500/15 text-slate-900 shadow-[0_0_20px_rgba(34,211,238,0.14)]'
                   : completed
-                    ? 'border-emerald-400/40 bg-emerald-500/10 text-emerald-200'
+                    ? 'border-emerald-500/45 bg-emerald-500/10 text-emerald-700'
                     : 'border-[#1f3d70] bg-[#081530]/80 text-slate-400 hover:border-cyan-500/40'
               }`}
             >
               <span
                 className={`w-6 h-6 rounded-lg flex items-center justify-center text-xs font-bold shrink-0 ${
                   active
-                    ? 'bg-cyan-400 text-[#041029]'
+                    ? 'bg-sky-600 text-white'
                     : completed
-                      ? 'bg-emerald-400 text-[#041029]'
+                      ? 'bg-emerald-600 text-white'
                       : 'bg-[#12264e] text-slate-300'
                 }`}
               >
@@ -674,7 +698,11 @@ export function StudentOnboardingModal({
 
               <label className="text-xs text-slate-300 space-y-1">
                 <span>Date of Birth</span>
-                <input type="date" className="erp-input" value={state.dob} onChange={(e) => setState({ ...state, dob: e.target.value })} />
+                <IndianDateInput
+                  value={state.dob}
+                  onChange={(dob) => setState({ ...state, dob })}
+                  ariaLabel="Date of Birth"
+                />
               </label>
 
               <label className="text-xs text-slate-300 space-y-1">
@@ -697,6 +725,16 @@ export function StudentOnboardingModal({
                   placeholder="+91 98XXXXXXXX"
                   value={state.phone}
                   onChange={(e) => setState({ ...state, phone: e.target.value })}
+                />
+              </label>
+
+              <label className="text-xs text-slate-300 space-y-1">
+                <span>Previous School (Optional)</span>
+                <input
+                  className="erp-input"
+                  placeholder="Previous school name"
+                  value={state.previousSchool}
+                  onChange={(e) => setState({ ...state, previousSchool: e.target.value })}
                 />
               </label>
 
@@ -822,15 +860,16 @@ export function StudentOnboardingModal({
             <MultiAttachmentInput
               attachments={state.attachments}
               onChange={(attachments) => setState({ ...state, attachments })}
-              presetCategories={['Passport Photo', 'Birth Certificate', 'Transfer Certificate', 'Previous Marksheet', 'ID Proof', 'Medical Record']}
-              title="Student Photo & Admission Documents"
+              presetCategories={['Passport Photo', 'Aadhaar Card', 'Birth Certificate', 'Transfer Certificate', 'Previous Marksheet', 'PAN / Guardian ID Proof', 'Medical Record']}
+              title={isAdmissionMode ? 'Applicant Photo & Admission Documents' : 'Student Photo & Admission Documents'}
             />
 
             <CustomFieldInputs
               fields={customFields}
-              entityType="student"
+              entityType={isAdmissionMode ? 'admission' : 'student'}
               values={state.custom}
               onChange={(custom) => setState({ ...state, custom })}
+              excludeFieldKeys={['blood_group']}
             />
           </div>
         )}
@@ -1235,7 +1274,7 @@ export function StudentOnboardingModal({
                   </label>
                 </div>
 
-                {!editing && (
+                {!editing && !isAdmissionMode && (
                   <div className="pt-2 border-t border-[#1c3868] space-y-2.5">
                     <label className="flex items-center gap-2 text-xs text-slate-200 cursor-pointer">
                       <input
@@ -1410,13 +1449,21 @@ export function StudentOnboardingModal({
                   setStepError('');
                   setStep((s) => (s === 1 ? 2 : 3));
                 }}
-                className="erp-btn-secondary !border-cyan-400/50 !text-cyan-200"
+                className="erp-btn-secondary font-semibold"
               >
                 Next Step <ArrowRight className="w-4 h-4" />
               </button>
             )}
             <button type="submit" disabled={busy} className="erp-btn-primary">
-              {busy ? 'Saving Enrollment…' : editing ? 'Update Student Record' : 'Complete Onboarding & Save'}
+              {busy
+                ? 'Saving…'
+                : isAdmissionMode
+                  ? editing
+                    ? 'Update Admission Application'
+                    : 'Submit Admission Application'
+                  : editing
+                    ? 'Update Student Record'
+                    : 'Complete Onboarding & Save'}
             </button>
           </div>
         </div>

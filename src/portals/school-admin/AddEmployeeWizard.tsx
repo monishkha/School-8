@@ -70,7 +70,7 @@ import {
   filterPermissionsByEnabledModules,
 } from '../../lib/moduleCatalog';
 import { useSchoolModules } from '../../lib/ModuleAccessContext';
-import { CustomFieldInputs, formatMoney, SearchableMultiSelect, SearchableSelect } from '../../components/UiPrimitives';
+import { CustomFieldInputs, formatMoney, IndianDateInput, SearchableMultiSelect, SearchableSelect } from '../../components/UiPrimitives';
 import { SalaryComponentsEditor } from '../../components/SalaryComponentField';
 import {
   CustomDocCategory,
@@ -1145,11 +1145,10 @@ export function AddEmployeeWizard({
 
             <div>
               <label className="text-xs text-slate-300 mb-1 block">Date of Birth</label>
-              <input
-                type="date"
-                className="erp-input text-sm"
+              <IndianDateInput
+                className="text-sm"
                 value={personal.dob}
-                onChange={(e) => setPersonal({ ...personal, dob: e.target.value })}
+                onChange={(val) => setPersonal({ ...personal, dob: val })}
               />
             </div>
 
@@ -1475,12 +1474,11 @@ export function AddEmployeeWizard({
 
             <div>
               <label className="text-xs text-slate-300 mb-1 block">Joining Date *</label>
-              <input
-                type="date"
-                className={`erp-input text-sm ${fieldErrors.joiningDate ? 'border-rose-500' : ''}`}
+              <IndianDateInput
+                className={`text-sm ${fieldErrors.joiningDate ? 'border-rose-500' : ''}`}
                 value={job.joiningDate}
-                onChange={(e) => {
-                  setJob({ ...job, joiningDate: e.target.value });
+                onChange={(val) => {
+                  setJob({ ...job, joiningDate: val });
                   if (fieldErrors.joiningDate) setFieldErrors((fe) => ({ ...fe, joiningDate: '' }));
                 }}
               />
@@ -1861,14 +1859,13 @@ export function AddEmployeeWizard({
                     </div>
                     <div>
                       <label className="text-xs text-slate-300 mb-1 block">Last Working Date</label>
-                      <input
-                        type="date"
-                        className="erp-input text-sm"
+                      <IndianDateInput
+                        className="text-sm"
                         value={exp.lastWorkingDate || ''}
-                        onChange={(e) =>
+                        onChange={(val) =>
                           setExperience((prev) =>
                             prev.map((row) =>
-                              row.id === exp.id ? { ...row, lastWorkingDate: e.target.value } : row,
+                              row.id === exp.id ? { ...row, lastWorkingDate: val } : row,
                             ),
                           )
                         }
@@ -2092,13 +2089,12 @@ export function AddEmployeeWizard({
                     </div>
                     <div>
                       <label className="text-xs text-slate-300 mb-1 block">Effective From</label>
-                      <input
-                        type="date"
-                        className="erp-input text-sm"
+                      <IndianDateInput
+                        className="text-sm"
                         value={salaryDetails.effectiveFrom}
-                        onChange={(e) => {
+                        onChange={(val) => {
                           setSalaryTouchedInEdit(true);
-                          setSalaryDetails({ ...salaryDetails, effectiveFrom: e.target.value });
+                          setSalaryDetails({ ...salaryDetails, effectiveFrom: val });
                         }}
                       />
                     </div>

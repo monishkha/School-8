@@ -6,13 +6,10 @@ import {
   CheckCircle2,
   Cpu,
   Database,
-  Eye,
   HelpCircle,
   KeyRound,
   LockKeyhole,
   Megaphone,
-  PauseCircle,
-  PlayCircle,
   RefreshCw,
   ScrollText,
   Send,
@@ -21,6 +18,8 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import { KebabActionMenu } from '../../components/UiPrimitives';
+import { formatDateIN } from '../../lib/dateFormat';
 import {
   addTicketInternalNote,
   changeSuperAdminPasscode,
@@ -153,7 +152,14 @@ export function AdminRosterSection({
                 const key = `${row.school.id}:${row.email}`;
                 const busy = busyEmail === key;
                 return (
-                  <tr key={`${row.school.id}:${row.memberId || row.email}`}>
+                  <tr
+                    key={`${row.school.id}:${row.memberId || row.email}`}
+                    onClick={(e) => {
+                      if ((e.target as HTMLElement)?.closest('button, a, input, select, [data-no-row-click]')) return;
+                      setActivityTarget({ name: row.name, email: row.email, schoolId: row.school.id });
+                    }}
+                    style={{ cursor: 'pointer' }}
+                  >
                     <td>
                       <b>{row.name}</b>
                       <small className="cell-sub">{row.roleName} · {row.phone}</small>
@@ -175,41 +181,49 @@ export function AdminRosterSection({
                     </td>
                     <td>{row.lastLoginAt ? new Date(row.lastLoginAt).toLocaleString('en-IN') : 'Never logged in'}</td>
                     <td>
-                      <div className="row-actions">
-                        <button
-                          type="button"
-                          className="mini primary"
-                          disabled={busy}
-                          onClick={async () => {
-                            setBusyEmail(key);
-                            try {
-                              const res = await resetSchoolAdminCredentialsBySuperAdmin(authUser, row.school, {
-                                memberId: row.memberId || undefined,
-                                adminEmail: row.email,
-                              });
-                              await loadRoster();
-                              await onRefresh();
-                              onRevealCreds({
-                                title: 'School Admin Credentials Reset',
-                                schoolName: row.school.name,
-                                email: res.email,
-                                tempPassword: res.tempPassword,
-                              });
-                            } catch (err: any) {
-                              notify(err?.message || 'Unable to reset credentials.');
-                            } finally {
-                              setBusyEmail('');
-                            }
-                          }}
-                        >
-                          <KeyRound size={12} /> Reset Password
-                        </button>
-                        {row.memberId && (
-                          <button
-                            type="button"
-                            className={`mini ${row.active ? 'danger' : 'primary'}`}
-                            disabled={busy}
-                            onClick={async () => {
+                      <KebabActionMenu
+                        ariaLabel={`Actions for ${row.name}`}
+                        items={[
+                          {
+                            key: 'history',
+                            label: 'View Account Audit History',
+                            variant: 'accent',
+                            onClick: () => setActivityTarget({ name: row.name, email: row.email, schoolId: row.school.id }),
+                          },
+                          {
+                            key: 'reset',
+                            label: 'Reset Admin Password',
+                            variant: 'warning',
+                            disabled: busy,
+                            onClick: async () => {
+                              setBusyEmail(key);
+                              try {
+                                const res = await resetSchoolAdminCredentialsBySuperAdmin(authUser, row.school, {
+                                  memberId: row.memberId || undefined,
+                                  adminEmail: row.email,
+                                });
+                                await loadRoster();
+                                await onRefresh();
+                                onRevealCreds({
+                                  title: 'School Admin Credentials Reset',
+                                  schoolName: row.school.name,
+                                  email: res.email,
+                                  tempPassword: res.tempPassword,
+                                });
+                              } catch (err: any) {
+                                notify(err?.message || 'Unable to reset credentials.');
+                              } finally {
+                                setBusyEmail('');
+                              }
+                            },
+                          },
+                          {
+                            key: 'status',
+                            label: row.active ? 'Suspend Admin' : 'Reactivate Admin',
+                            variant: row.active ? 'danger' : 'success',
+                            disabled: busy,
+                            hidden: !row.memberId,
+                            onClick: async () => {
                               setBusyEmail(key);
                               try {
                                 await updateSchoolAdminAccountStatus(authUser, {
@@ -226,39 +240,27 @@ export function AdminRosterSection({
                               } finally {
                                 setBusyEmail('');
                               }
-                            }}
-                          >
-                            {row.active ? <PauseCircle size={12} /> : <PlayCircle size={12} />}
-                            {row.active ? 'Suspend' : 'Reactivate'}
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          className="mini"
-                          disabled={busy}
-                          onClick={async () => {
-                            setBusyEmail(key);
-                            try {
-                              const res = await revokeSecuritySession(authUser, { email: row.email });
-                              notify(`Revoked ${res.revokedCount} active session(s) for ${row.email}.`);
-                            } catch (err: any) {
-                              notify(err?.message || 'Unable to revoke sessions.');
-                            } finally {
-                              setBusyEmail('');
-                            }
-                          }}
-                        >
-                          <LockKeyhole size={12} /> Revoke Sessions
-                        </button>
-                        <button
-                          type="button"
-                          className="icon-action"
-                          title="View account audit history"
-                          onClick={() => setActivityTarget({ name: row.name, email: row.email, schoolId: row.school.id })}
-                        >
-                          <Eye size={14} />
-                        </button>
-                      </div>
+                            },
+                          },
+                          {
+                            key: 'revoke',
+                            label: 'Revoke Active Sessions',
+                            variant: 'danger',
+                            disabled: busy,
+                            onClick: async () => {
+                              setBusyEmail(key);
+                              try {
+                                const res = await revokeSecuritySession(authUser, { email: row.email });
+                                notify(`Revoked ${res.revokedCount} active session(s) for ${row.email}.`);
+                              } catch (err: any) {
+                                notify(err?.message || 'Unable to revoke sessions.');
+                              } finally {
+                                setBusyEmail('');
+                              }
+                            },
+                          },
+                        ]}
+                      />
                     </td>
                   </tr>
                 );
@@ -506,7 +508,14 @@ export function SupportTicketsSection({
               </thead>
               <tbody>
                 {filtered.map((t) => (
-                  <tr key={t.id}>
+                  <tr
+                    key={t.id}
+                    onClick={(e) => {
+                      if ((e.target as HTMLElement)?.closest('button, a, input, select, [data-no-row-click]')) return;
+                      setSelectedTicket(t);
+                    }}
+                    style={{ cursor: 'pointer' }}
+                  >
                     <td>
                       <b>{t.subject}</b>
                       <small className="cell-sub">{t.category || 'General'} · {t.requesterEmail}</small>
@@ -523,11 +532,19 @@ export function SupportTicketsSection({
                       </span>
                     </td>
                     <td>{t.assignedTo || 'Unassigned'}</td>
-                    <td>{new Date(tsToIso(t.createdAt)).toLocaleDateString('en-IN')}</td>
+                    <td>{formatDateIN(tsToIso(t.createdAt))}</td>
                     <td>
-                      <button type="button" className="mini primary" onClick={() => setSelectedTicket(t)}>
-                        Manage
-                      </button>
+                      <KebabActionMenu
+                        ariaLabel={`Actions for ticket ${t.subject}`}
+                        items={[
+                          {
+                            key: 'manage',
+                            label: 'Open & Manage Ticket',
+                            variant: 'accent',
+                            onClick: () => setSelectedTicket(t),
+                          },
+                        ]}
+                      />
                     </td>
                   </tr>
                 ))}

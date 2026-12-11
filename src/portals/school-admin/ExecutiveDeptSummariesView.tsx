@@ -6,13 +6,11 @@ import {
   BedDouble,
   BookOpen,
   Bus,
-  Edit3,
   GraduationCap,
   IndianRupee,
   Package,
   Plus,
   ShieldCheck,
-  Trash2,
   UserCheck,
   Users,
   Utensils,
@@ -20,7 +18,7 @@ import {
 import { createSchoolRecord, deleteSchoolRecord, listSchoolSubcollection, updateSchoolRecord } from '../../lib/erpDb';
 import { useSchoolModules } from '../../lib/ModuleAccessContext';
 import { PortalSession, SchoolEntityDoc } from '../../lib/types';
-import { ConfirmDialog, DataTable, formatMoney, Modal, StatusBadge } from '../../components/UiPrimitives';
+import { ConfirmDialog, DataTable, formatMoney, KebabActionMenu, Modal, StatusBadge } from '../../components/UiPrimitives';
 
 export function ExecutiveDeptSummariesView({
   session,
@@ -450,6 +448,11 @@ export function ExecutiveDeptSummariesView({
               <DataTable
                 data={classes}
                 rowKey={(c) => c.id}
+                onRowClick={(c) => {
+                  setEditingClass(c);
+                  setClassForm({ name: c.payload?.name || '', section: c.payload?.section || 'A', roomNo: c.payload?.roomNo || '' });
+                  setClassModalOpen(true);
+                }}
                 columns={[
                   { key: 'name', header: 'Class', render: (c) => <b>{c.payload?.name}</b> },
                   { key: 'sec', header: 'Section', render: (c) => c.payload?.section || 'A' },
@@ -459,28 +462,25 @@ export function ExecutiveDeptSummariesView({
                     key: 'act',
                     header: 'Actions',
                     render: (c) => (
-                      <div className="flex gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setEditingClass(c);
-                            setClassForm({ name: c.payload?.name || '', section: c.payload?.section || 'A', roomNo: c.payload?.roomNo || '' });
-                            setClassModalOpen(true);
-                          }}
-                          className="p-1.5 rounded-lg border border-[#2a528a] text-sky-300 hover:bg-[#122b57]"
-                          title="Edit class"
-                        >
-                          <Edit3 className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setDeleteClassTarget(c)}
-                          className="p-1.5 rounded-lg border border-rose-500/40 text-rose-300 hover:bg-rose-500/20"
-                          title="Delete class"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
+                      <KebabActionMenu
+                        items={[
+                          {
+                            key: 'edit',
+                            label: 'Edit Class',
+                            onClick: () => {
+                              setEditingClass(c);
+                              setClassForm({ name: c.payload?.name || '', section: c.payload?.section || 'A', roomNo: c.payload?.roomNo || '' });
+                              setClassModalOpen(true);
+                            },
+                          },
+                          {
+                            key: 'delete',
+                            label: 'Delete Class',
+                            variant: 'danger',
+                            onClick: () => setDeleteClassTarget(c),
+                          },
+                        ]}
+                      />
                     ),
                   },
                 ]}

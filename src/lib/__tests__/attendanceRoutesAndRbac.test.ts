@@ -276,7 +276,7 @@ describe('Attendance Routes, Teacher-Only Student Attendance & Department RBAC',
     }
   });
 
-  it('blocks School Admin, HR, and unassigned teachers from marking Student Attendance while allowing Assigned & Substitute teachers', async () => {
+  it('allows School Admin, assigned/substitute teachers, and attendance-permitted staff roles while blocking HR and unassigned teachers from marking Student Attendance', async () => {
     const { server, baseUrl } = await startSchoolTestServer();
     servers.push(server);
 
@@ -286,17 +286,15 @@ describe('Attendance Routes, Teacher-Only Student Attendance & Department RBAC',
       payload: { studentId: 'stu_1', classId: 'cls_5a', date: '2026-10-12', status: 'Present' },
     };
 
-    // 1. School Admin blocked
+    // 1. School Admin allowed across all classes
     const adminRes = await fetch(`${baseUrl}/sch_test/records/attendance`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-test-email': 'admin@apex.edu' },
       body: JSON.stringify(payload),
     });
-    expect(adminRes.status).toBe(403);
-    const adminJson: any = await adminRes.json();
-    expect(adminJson.error).toBe('STUDENT_ATTENDANCE_TEACHER_ONLY');
+    expect(adminRes.status).toBe(201);
 
-    // 2. HR Manager blocked
+    // 2. HR Manager blocked from marking Student Attendance
     const hrRes = await fetch(`${baseUrl}/sch_test/records/attendance`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-test-email': 'hr@apex.edu' },
@@ -341,6 +339,109 @@ describe('Attendance Routes, Teacher-Only Student Attendance & Department RBAC',
       body: JSON.stringify(payload),
     });
     expect(subRes.status).toBe(201);
+
+    // 6. Custom Coordinator role granted attendance.create/edit permission can mark Student Attendance
+    mockStore.set('schools/sch_test/members/mem_coord', {
+      id: 'mem_coord',
+      schoolId: 'sch_test',
+      recordType: 'member',
+      status: 'ACTIVE',
+      userEmail: 'coord@apex.edu',
+      payload: {
+        name: 'Academic Coordinator',
+        userEmail: 'coord@apex.edu',
+        roleKey: 'academic_coordinator',
+        roleName: 'Academic Coordinator',
+        permissionMatrix: {
+          attendance: { view: true, create: true, edit: true },
+        },
+        permissions: ['attendance.view', 'attendance.create', 'attendance.edit'],
+      },
+    });
+    const coordRes = await fetch(`${baseUrl}/sch_test/records/attendance`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-test-email': 'coord@apex.edu' },
+      body: JSON.stringify(payload),
+    });
+    expect(coordRes.status).toBe(201);
+  });
+
+  it('protects school_admin role from edits/deletion and atomically syncs custom role updates to member accounts', async () => {
+    const { server, baseUrl } = await startSchoolTestServer();
+    servers.push(server);
+
+    mockStore.set('schools/sch_test/custom_roles/role_school_admin', {
+      id: 'role_school_admin',
+      schoolId: 'sch_test',
+      recordType: 'custom_role',
+      status: 'ACTIVE',
+      payload: {
+        key: 'school_admin',
+        name: 'School Admin',
+        isSystem: true,
+        permissions: ['*'],
+      },
+    });
+    mockStore.set('schools/sch_test/custom_roles/role_coord', {
+      id: 'role_coord',
+      schoolId: 'sch_test',
+      recordType: 'custom_role',
+      status: 'ACTIVE',
+      payload: {
+        key: 'academic_coordinator',
+        name: 'Academic Coordinator',
+        isSystem: false,
+        matrix: { students: { view: true } },
+        permissions: ['students.view'],
+      },
+    });
+    mockStore.set('schools/sch_test/members/mem_coord', {
+      id: 'mem_coord',
+      schoolId: 'sch_test',
+      recordType: 'member',
+      status: 'ACTIVE',
+      userEmail: 'coord@apex.edu',
+      payload: {
+        name: 'Coordinator One',
+        userEmail: 'coord@apex.edu',
+        roleKey: 'academic_coordinator',
+        roleName: 'Academic Coordinator',
+        permissionMatrix: { students: { view: true } },
+        permissions: ['students.view'],
+      },
+    });
+
+    const editAdminRes = await fetch(`${baseUrl}/sch_test/records/custom_roles/role_school_admin`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', 'x-test-email': 'admin@apex.edu' },
+      body: JSON.stringify({
+        payloadPatch: { name: 'Restricted Admin', permissions: ['students.view'], matrix: { students: { view: true } } },
+      }),
+    });
+    expect(editAdminRes.status).toBe(403);
+
+    const delAdminRes = await fetch(`${baseUrl}/sch_test/records/custom_roles/role_school_admin`, {
+      method: 'DELETE',
+      headers: { 'x-test-email': 'admin@apex.edu' },
+    });
+    expect(delAdminRes.status).toBe(403);
+
+    const editCoordRes = await fetch(`${baseUrl}/sch_test/records/custom_roles/role_coord`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', 'x-test-email': 'admin@apex.edu' },
+      body: JSON.stringify({
+        payloadPatch: {
+          name: 'Senior Coordinator',
+          matrix: { students: { view: true }, attendance: { view: true, create: true, edit: true } },
+          permissions: ['students.view', 'attendance.view', 'attendance.create', 'attendance.edit'],
+        },
+      }),
+    });
+    expect(editCoordRes.status).toBe(200);
+
+    const updatedMember = mockStore.get('schools/sch_test/members/mem_coord');
+    expect(updatedMember?.payload?.roleName).toBe('Senior Coordinator');
+    expect(updatedMember?.payload?.permissions).toContain('attendance.create');
   });
 
   it('enforces Department Incharge scope strictly on both read and write employee attendance endpoints', async () => {

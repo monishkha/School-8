@@ -464,6 +464,11 @@ export interface SchoolEntitlementsResponse {
     category: string;
     permissions: string[];
   }>;
+  actorRoleKey?: string;
+  actorRoleName?: string;
+  actorPermissions?: string[];
+  actorPermissionMatrix?: ModulePermissionMap;
+  actorAssignedClassIds?: string[];
 }
 
 export interface ModuleChangeHistoryItem {
@@ -1743,9 +1748,13 @@ export async function issueStudentTransferCertificate(
   body: {
     tcNumber?: string;
     issueDate: string;
+    dateOfLeaving?: string;
     reason: string;
     conduct?: string;
     remarks?: string;
+    motherName?: string;
+    dob?: string;
+    academicSession?: string;
   },
 ): Promise<{
   success: boolean;
@@ -1942,7 +1951,7 @@ export async function computeSchoolDashboard(
   for (let i = 11; i >= 0; i--) {
     const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
     const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
-    const label = d.toLocaleDateString('en-US', { month: 'short' });
+    const label = d.toLocaleDateString('en-IN', { month: 'short' });
     monthBuckets.set(key, { monthKey: key, label, income: 0, expenses: 0 });
   }
   for (const entry of ledger) {

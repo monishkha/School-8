@@ -6,7 +6,6 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock,
-  Edit3,
   FileSpreadsheet,
   FileText,
   History,
@@ -41,10 +40,13 @@ import { PortalSession, SchoolEntityDoc } from '../../lib/types';
 import {
   Breadcrumbs,
   EmptyState,
+  IndianDateInput,
+  KebabActionMenu,
   Modal,
   SkeletonLoader,
   StatusBadge,
 } from '../../components/UiPrimitives';
+import { formatDateIN } from '../../lib/dateFormat';
 import { AttendanceModuleNav, AttendanceSuitePageId } from './AttendanceModuleNav';
 
 const MONTH_NAMES = [
@@ -822,7 +824,7 @@ export function MonthlyAttendanceDetailPage({
               >
                 {staff.map((s) => (
                   <option key={s.id} value={s.id}>
-                    {s.payload?.name || 'Employee'} ({s.payload?.employeeCode || '—'})
+                    {s.payload?.name || 'Employee'} · {s.payload?.departmentName || 'Staff'}
                   </option>
                 ))}
               </select>
@@ -933,7 +935,7 @@ export function MonthlyAttendanceDetailPage({
                     Employee ID: <b className="text-white font-mono">{employeeSummary.employeeCode || '—'}</b>
                   </span>
                   <span>
-                    Joining Date: <b className="text-white tabular-nums">{joiningDate}</b>
+                    Joining Date: <b className="text-white tabular-nums">{formatDateIN(joiningDate)}</b>
                   </span>
                   {ep.shift && (
                     <span>
@@ -1196,12 +1198,11 @@ export function MonthlyAttendanceDetailPage({
                     className="erp-input !h-9 !pl-8 text-xs"
                   />
                 </div>
-                <input
-                  type="date"
+                <IndianDateInput
                   value={tableDateFilter}
-                  onChange={(e) => setTableDateFilter(e.target.value)}
-                  className="erp-input !h-9 !w-auto text-xs"
-                  aria-label="Filter table by specific date"
+                  onChange={setTableDateFilter}
+                  className="!h-9 !w-[165px] text-xs"
+                  ariaLabel="Filter table by specific date"
                 />
                 {tableDateFilter && (
                   <button
@@ -1266,7 +1267,7 @@ export function MonthlyAttendanceDetailPage({
                           }`}
                         >
                           <td className="px-3.5 py-2.5 font-mono font-semibold text-white whitespace-nowrap">
-                            {det.date}
+                            {formatDateIN(det.date)}
                             {isToday && (
                               <span className="ml-1.5 text-[10px] px-1.5 py-0.5 rounded bg-cyan-500/25 text-cyan-200">
                                 Today
@@ -1298,16 +1299,15 @@ export function MonthlyAttendanceDetailPage({
                             {det.remarks || '—'}
                           </td>
                           <td className="px-3.5 py-2.5 text-right whitespace-nowrap print:hidden">
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                openDayPopup(det);
-                              }}
-                              className="px-2.5 py-1 rounded-lg border border-[#24497d] bg-[#081530] text-cyan-200 hover:border-cyan-400 text-[11px] font-semibold"
-                            >
-                              {canEdit && !isFinalized ? 'Inspect / Edit' : 'View'}
-                            </button>
+                            <KebabActionMenu
+                              label={`Actions for ${formatDateIN(det.date)}`}
+                              items={[
+                                {
+                                  label: canEdit && !isFinalized ? 'Inspect / Edit Attendance' : 'View Attendance Details',
+                                  onClick: () => openDayPopup(det),
+                                },
+                              ]}
+                            />
                           </td>
                         </tr>
                       );
@@ -1329,7 +1329,7 @@ export function MonthlyAttendanceDetailPage({
         }}
         title={
           selectedDayDetail && employeeSummary
-            ? `${employeeSummary.staffName} · ${selectedDayDetail.date}`
+            ? `${employeeSummary.staffName} · ${formatDateIN(selectedDayDetail.date)}`
             : 'Attendance Date Detail'
         }
         subtitle={
@@ -1431,7 +1431,7 @@ export function MonthlyAttendanceDetailPage({
                     onClick={() => setEditMode(true)}
                     className="erp-btn-primary text-xs"
                   >
-                    <Edit3 className="w-3.5 h-3.5" /> Correct Attendance
+                    Correct Attendance
                   </button>
                 )}
                 <button

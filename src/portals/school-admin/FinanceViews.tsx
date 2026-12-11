@@ -6,10 +6,10 @@ import {
   CalendarCheck,
   Check,
   CheckCircle2,
+  ChevronDown,
   ClipboardCheck,
   CreditCard,
   Download,
-  Edit3,
   FileSpreadsheet,
   FileText,
   IndianRupee,
@@ -19,12 +19,13 @@ import {
   Printer,
   ReceiptText,
   RotateCcw,
+  Search,
   Settings2,
   ShieldCheck,
   Trash2,
   Upload,
   Wallet,
-  XCircle,
+  X,
 } from 'lucide-react';
 import {
   authorizeSchoolImport,
@@ -66,6 +67,13 @@ import {
   STANDARD_CLASS_CATALOG,
 } from '../../lib/academicCatalog';
 import {
+  computeStudentFeeStatusesForDemand,
+  DEFAULT_FEE_TYPES,
+  getDefaultSelectedStudentIds,
+  resolveFeeAmountForType,
+  splitClassAndSection,
+} from '../../lib/feeDemandHelper';
+import {
   computeMonthlyPayslip,
   computeNetSalaryWithOverrides,
   resolveSalaryStructureForMonth,
@@ -79,19 +87,208 @@ import {
   isAttendanceMetaRecord,
   resolveMonthCalendarDays,
 } from '../../lib/attendanceEngine';
-import { AttachmentGalleryModal, ClearFiltersButton, ConfirmDialog, DataTable, FilterSelect, formatMoney, Modal, MultiAttachmentInput, SearchableSelect, StatusBadge } from '../../components/UiPrimitives';
+import { AttachmentGalleryModal, ClearFiltersButton, ConfirmDialog, DataTable, FilterSelect, formatMoney, IndianDateInput, KebabActionMenu, Modal, MultiAttachmentInput, SearchableSelect, StatusBadge } from '../../components/UiPrimitives';
+import { formatDateIN } from '../../lib/dateFormat';
+import { usePlatformTheme } from '../../lib/useTheme';
 import { SalaryComponentsEditor } from '../../components/SalaryComponentField';
 import { DEFAULT_ALLOWANCE_PRESETS, DEFAULT_DEDUCTION_PRESETS } from '../../lib/salaryPresets';
+
+function FeeTypeDropdown({
+  schoolId,
+  value,
+  onChange,
+  label,
+}: {
+  schoolId: string;
+  value: string;
+  onChange: (nextType: string) => void;
+  label?: string;
+}) {
+  const { theme } = usePlatformTheme();
+  const storageKey = `educore_custom_fee_types_${schoolId}`;
+  const [open, setOpen] = useState(false);
+  const [search, setSearch] = useState('');
+  const [newTypeName, setNewTypeName] = useState('');
+  const [customTypes, setCustomTypes] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem(storageKey);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed.filter((x) => typeof x === 'string' && x.trim()) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  const allTypes = useMemo(() => {
+    const merged = [...DEFAULT_FEE_TYPES, ...customTypes];
+    const seen = new Set<string>();
+    return merged.filter((item) => {
+      const k = item.trim().toLowerCase();
+      if (!k || seen.has(k)) return false;
+      seen.add(k);
+      return true;
+    });
+  }, [customTypes]);
+
+  const filteredTypes = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return allTypes;
+    return allTypes.filter((t) => t.toLowerCase().includes(q));
+  }, [allTypes, search]);
+
+  function persistCustom(next: string[]) {
+    setCustomTypes(next);
+    try {
+      localStorage.setItem(storageKey, JSON.stringify(next));
+    } catch {
+      // ignore storage quota errors
+    }
+  }
+
+  function handleAddCustomType() {
+    const clean = newTypeName.trim();
+    if (!clean) return;
+    if (!allTypes.some((t) => t.toLowerCase() === clean.toLowerCase())) {
+      persistCustom([...customTypes, clean]);
+    }
+    onChange(clean);
+    setNewTypeName('');
+    setSearch('');
+    setOpen(false);
+  }
+
+  return (
+    <div className="relative space-y-1">
+      {label && (
+        <span className={`block text-xs font-semibold ${theme === 'light' ? 'text-slate-700' : 'text-slate-300'}`}>
+          {label}
+        </span>
+      )}
+      <button
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        className={`erp-input flex items-center justify-between gap-2 text-left cursor-pointer ${
+          theme === 'light' ? 'text-slate-900' : 'text-white'
+        }`}
+      >
+        <span className="truncate font-medium">{value || 'Tuition Fee'}</span>
+        <ChevronDown className={`w-4 h-4 shrink-0 transition-transform ${open ? 'rotate-180' : ''}`} />
+      </button>
+
+      {open && (
+        <div
+          className={`absolute left-0 right-0 z-40 mt-1 rounded-xl border shadow-2xl p-2 space-y-2 ${
+            theme === 'light'
+              ? 'border-slate-300 bg-white text-slate-900'
+              : 'border-[#2d5794] bg-[#071530] text-white'
+          }`}
+        >
+          <div className="relative">
+            <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search fee type…"
+              className="erp-input !pl-8 !py-1.5 text-xs"
+              autoFocus
+            />
+          </div>
+
+          <div className="max-h-44 overflow-y-auto space-y-0.5 pr-0.5">
+            {filteredTypes.map((ft) => {
+              const isCustom = customTypes.some((c) => c.toLowerCase() === ft.toLowerCase());
+              const isSelected = value.trim().toLowerCase() === ft.toLowerCase();
+              return (
+                <div
+                  key={ft}
+                  className={`flex items-center justify-between gap-1.5 rounded-lg px-2 py-1.5 text-xs transition ${
+                    isSelected
+                      ? theme === 'light'
+                        ? 'bg-sky-100 text-sky-900 font-bold'
+                        : 'bg-cyan-500/20 text-cyan-200 font-bold'
+                      : theme === 'light'
+                        ? 'hover:bg-slate-100 text-slate-800'
+                        : 'hover:bg-[#102652] text-slate-200'
+                  }`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onChange(ft);
+                      setOpen(false);
+                    }}
+                    className="flex-1 text-left truncate cursor-pointer"
+                  >
+                    {ft}
+                  </button>
+                  {isCustom && (
+                    <button
+                      type="button"
+                      title={`Remove custom type ${ft}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        persistCustom(customTypes.filter((c) => c.toLowerCase() !== ft.toLowerCase()));
+                      }}
+                      className="p-0.5 rounded text-rose-500 hover:bg-rose-500/10 cursor-pointer"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+            {filteredTypes.length === 0 && (
+              <p className="text-[11px] text-slate-400 text-center py-2">No matching fee type.</p>
+            )}
+          </div>
+
+          <div className={`pt-2 border-t ${theme === 'light' ? 'border-slate-200' : 'border-[#204274]'} space-y-1.5`}>
+            <p className={`text-[10px] font-bold uppercase tracking-wider ${theme === 'light' ? 'text-slate-500' : 'text-slate-400'}`}>
+              + Add Custom Fee Type
+            </p>
+            <div className="flex items-center gap-1.5">
+              <input
+                type="text"
+                value={newTypeName}
+                onChange={(e) => setNewTypeName(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    handleAddCustomType();
+                  }
+                }}
+                placeholder="e.g. Smart Class Fee"
+                className="erp-input !py-1.5 text-xs flex-1"
+              />
+              <button
+                type="button"
+                onClick={handleAddCustomType}
+                disabled={!newTypeName.trim()}
+                className="erp-btn-primary !py-1.5 !px-2.5 text-xs whitespace-nowrap"
+              >
+                <Plus className="w-3 h-3" /> Add
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
 
 export function FeesView({
   session,
   authUser,
   notify,
+  title,
 }: {
   session: PortalSession;
   authUser: User;
   notify: (msg: string, type?: 'success' | 'error') => void;
+  title?: string;
 }) {
+  const { theme } = usePlatformTheme();
   const [subTab, setSubTab] = useState<'demands' | 'structures' | 'receipts' | 'refunds' | 'defaulters'>('demands');
   const [structures, setStructures] = useState<Array<SchoolEntityDoc<any>>>([]);
   const [fees, setFees] = useState<Array<SchoolEntityDoc<any>>>([]);
@@ -109,12 +306,13 @@ export function FeesView({
   const [structFreqFilter, setStructFreqFilter] = useState('');
   const [demandStatusFilter, setDemandStatusFilter] = useState('');
   const [demandClassFilter, setDemandClassFilter] = useState('');
+  const [demandTypeFilter, setDemandTypeFilter] = useState('');
   const [receiptModeFilter, setReceiptModeFilter] = useState('');
   const [refundStatusFilter, setRefundStatusFilter] = useState('');
   const [defaulterClassFilter, setDefaulterClassFilter] = useState('');
   const emptyStructForm = {
     title: '',
-    category: 'Class Fee Package',
+    category: 'Tuition Fee',
     classSelection: '',
     streamKey: '',
     admissionFee: '6000',
@@ -126,11 +324,46 @@ export function FeesView({
     frequency: 'Monthly',
   };
   const [structForm, setStructForm] = useState(emptyStructForm);
-  const [demandForm, setDemandForm] = useState({ studentId: '', title: 'Tuition Fee', amount: '5000', discount: '0', dueDate: new Date().toISOString().slice(0, 10) });
+
+  // Manageable Tuition & Bulk Class/Section Demand State
+  const currentMonthLabel = useMemo(
+    () => new Date().toLocaleDateString('en-IN', { month: 'long', year: 'numeric' }),
+    [],
+  );
+  const [demandForm, setDemandForm] = useState({
+    feeType: 'Tuition Fee',
+    classFilter: '',
+    sectionFilter: '',
+    title: `${new Date().toLocaleDateString('en-IN', { month: 'long', year: 'numeric' })} — Tuition Fee`,
+    amount: '3500',
+    discount: '0',
+    dueDate: new Date().toISOString().slice(0, 10),
+  });
+  const [demandTitleDirty, setDemandTitleDirty] = useState(false);
+  const [rosterSearch, setRosterSearch] = useState('');
+  const [selectedStudentIds, setSelectedStudentIds] = useState<string[]>([]);
+
   const [collectTarget, setCollectTarget] = useState<SchoolEntityDoc<any> | null>(null);
   const [payAmount, setPayAmount] = useState('');
   const [payMode, setPayMode] = useState('UPI');
   const [payRef, setPayRef] = useState('');
+  const [receiptPreview, setReceiptPreview] = useState<{
+    receiptNumber: string;
+    studentName: string;
+    admissionNo?: string;
+    className?: string;
+    feeTitle: string;
+    paymentDate: string;
+    paymentMode: string;
+    utrOrRef?: string;
+    totalAmount: number;
+    paidBefore: number;
+    paidNow: number;
+    cumulativePaid: number;
+    balanceRemaining: number;
+    collectedBy?: string;
+  } | null>(null);
+
   const [refundModal, setRefundModal] = useState(false);
   const [refundForm, setRefundForm] = useState({ receiptId: '', amount: '', reason: '' });
   const [busy, setBusy] = useState(false);
@@ -396,10 +629,96 @@ export function FeesView({
     }
   }
 
-  async function createDemand(e: React.FormEvent) {
+  const demandGradeOptions = useMemo(() => {
+    const map = new Map<string, { label: string; classId?: string }>();
+    classes.forEach((c) => {
+      const meta = splitClassAndSection({ className: c.payload?.name, section: c.payload?.section });
+      if (meta.gradeLabel && !map.has(meta.gradeLabel.toLowerCase())) {
+        map.set(meta.gradeLabel.toLowerCase(), { label: meta.gradeLabel, classId: c.id });
+      }
+    });
+    students.forEach((s) => {
+      const meta = splitClassAndSection(s.payload);
+      if (meta.gradeLabel && !map.has(meta.gradeLabel.toLowerCase())) {
+        map.set(meta.gradeLabel.toLowerCase(), { label: meta.gradeLabel, classId: s.payload?.classId });
+      }
+    });
+    return Array.from(map.values()).sort((a, b) => a.label.localeCompare(b.label));
+  }, [classes, students]);
+
+  const demandSectionOptions = useMemo(() => {
+    const secs = new Set<string>();
+    classes.forEach((c) => {
+      const meta = splitClassAndSection({ className: c.payload?.name, section: c.payload?.section });
+      if (demandForm.classFilter && meta.gradeLabel.toLowerCase() !== demandForm.classFilter.toLowerCase()) return;
+      if (meta.sectionLabel) secs.add(meta.sectionLabel);
+    });
+    students.forEach((s) => {
+      const meta = splitClassAndSection(s.payload);
+      if (demandForm.classFilter && meta.gradeLabel.toLowerCase() !== demandForm.classFilter.toLowerCase()) return;
+      if (meta.sectionLabel) secs.add(meta.sectionLabel);
+    });
+    return Array.from(secs).sort((a, b) => a.localeCompare(b));
+  }, [classes, students, demandForm.classFilter]);
+
+  const studentFeeRoster = useMemo(
+    () =>
+      computeStudentFeeStatusesForDemand({
+        students,
+        fees,
+        feeType: demandForm.feeType,
+        demandTitle: demandForm.title,
+        classFilter: demandForm.classFilter,
+        sectionFilter: demandForm.sectionFilter,
+      }),
+    [students, fees, demandForm.feeType, demandForm.title, demandForm.classFilter, demandForm.sectionFilter],
+  );
+
+  // Automatically check unpaid / unreceived students and deselect already-paid students whenever roster or demand changes
+  useEffect(() => {
+    setSelectedStudentIds(getDefaultSelectedStudentIds(studentFeeRoster));
+  }, [studentFeeRoster]);
+
+  const filteredRoster = useMemo(() => {
+    const q = rosterSearch.trim().toLowerCase();
+    if (!q) return studentFeeRoster;
+    return studentFeeRoster.filter(
+      (r) =>
+        r.studentName.toLowerCase().includes(q) ||
+        r.admissionNo.toLowerCase().includes(q) ||
+        r.className.toLowerCase().includes(q),
+    );
+  }, [studentFeeRoster, rosterSearch]);
+
+  function handleDemandTypeOrClassChange(nextFeeType: string, nextClass: string, nextSection: string) {
+    const matchedClassOpt = demandGradeOptions.find((g) => g.label.toLowerCase() === nextClass.toLowerCase());
+    const suggestedAmt = resolveFeeAmountForType({
+      feeType: nextFeeType,
+      gradeName: nextClass || 'Class 5',
+      classId: matchedClassOpt?.classId || null,
+      feeStructures: structures,
+      hostelEnabled,
+      transportEnabled,
+    });
+    const prefix = [nextClass, nextSection ? `Sec ${nextSection}` : ''].filter(Boolean).join(' ');
+    const autoTitle = prefix ? `${prefix} — ${currentMonthLabel} ${nextFeeType}` : `${currentMonthLabel} — ${nextFeeType}`;
+    setDemandForm((prev) => ({
+      ...prev,
+      feeType: nextFeeType,
+      classFilter: nextClass,
+      sectionFilter: nextSection,
+      amount: suggestedAmt > 0 ? String(suggestedAmt) : prev.amount,
+      title: demandTitleDirty ? prev.title : autoTitle,
+    }));
+  }
+
+  async function createBulkOrSingleDemands(e: React.FormEvent) {
     e.preventDefault();
-    const stu = students.find((s) => s.id === demandForm.studentId);
-    if (!stu) return;
+    const targets = studentFeeRoster.filter((row) => selectedStudentIds.includes(row.studentId));
+    if (targets.length === 0) {
+      notify('Select at least one unpaid student from the Class & Section list.', 'error');
+      return;
+    }
     const gross = Number(demandForm.amount) || 0;
     const discountRaw = Number(demandForm.discount) || 0;
     if (gross <= 0) {
@@ -410,37 +729,64 @@ export function FeesView({
       notify('Concession must be between ₹0 and total demand amount.', 'error');
       return;
     }
+    const cleanTitle = demandForm.title.trim() || `${currentMonthLabel} — ${demandForm.feeType}`;
+    // Only create demands for students who do not already have a matching active fee record for this exact demand
+    const eligibleTargets = targets.filter((t) => {
+      if (!t.matchedFeeDoc) return true;
+      const existingTitle = String(t.matchedFeeDoc.payload?.title || '').trim().toLowerCase();
+      return existingTitle !== cleanTitle.toLowerCase();
+    });
+    if (eligibleTargets.length === 0) {
+      notify(
+        `All ${targets.length} selected student(s) already have "${cleanTitle}" assigned. Click "Collect" on any pending row to record payment.`,
+        'error',
+      );
+      return;
+    }
+
     setBusy(true);
     try {
       const discount = Math.min(gross, discountRaw);
       const net = Math.max(0, gross - discount);
-      await createSchoolRecord({
-        schoolId: session.schoolId,
-        subcollection: 'fees',
-        recordType: 'fee',
-        status: net === 0 ? 'PAID' : 'PENDING',
-        userEmail: stu.payload?.guardianEmail || null,
-        payload: {
-          studentId: stu.id,
-          studentName: stu.payload?.name,
-          admissionNo: stu.payload?.admissionNo,
-          className: stu.payload?.className || '',
-          guardianEmail: stu.payload?.guardianEmail || '',
-          title: demandForm.title.trim(),
-          grossAmount: gross,
-          discount,
-          amount: net,
-          paidAmount: 0,
-          dueDate: demandForm.dueDate,
-        },
-        authUser,
-        auditAction: 'FEE_DEMAND_CREATED',
-        actorName: session.name,
-      });
+      let createdCount = 0;
+      for (const row of eligibleTargets) {
+        const stu = row.student;
+        await createSchoolRecord({
+          schoolId: session.schoolId,
+          subcollection: 'fees',
+          recordType: 'fee',
+          status: net === 0 ? 'PAID' : 'PENDING',
+          userEmail: stu.payload?.guardianEmail || null,
+          payload: {
+            studentId: stu.id,
+            studentName: stu.payload?.name,
+            admissionNo: stu.payload?.admissionNo,
+            className: row.className,
+            section: row.sectionLabel,
+            guardianEmail: stu.payload?.guardianEmail || '',
+            feeType: demandForm.feeType.trim() || 'Tuition Fee',
+            title: cleanTitle,
+            grossAmount: gross,
+            discount,
+            amount: net,
+            paidAmount: 0,
+            dueDate: demandForm.dueDate,
+          },
+          authUser,
+          auditAction: 'FEE_DEMAND_CREATED',
+          actorName: session.name,
+        });
+        createdCount += 1;
+      }
       await load();
-      notify(`Fee demand created for ${stu.payload?.name}.`);
+      const skipped = targets.length - createdCount;
+      notify(
+        skipped > 0
+          ? `Fee demand "${cleanTitle}" sent to ${createdCount} student(s) (${skipped} already had this demand).`
+          : `Fee demand "${cleanTitle}" sent to ${createdCount} student(s).`,
+      );
     } catch (err: any) {
-      notify(err?.message || 'Unable to assign fee demand.', 'error');
+      notify(err?.message || 'Unable to assign fee demands.', 'error');
     } finally {
       setBusy(false);
     }
@@ -470,7 +816,9 @@ export function FeesView({
   async function collectPayment(e: React.FormEvent) {
     e.preventDefault();
     if (!collectTarget) return;
-    const due = Math.max(0, Number(collectTarget.payload?.amount || 0) - Number(collectTarget.payload?.paidAmount || 0));
+    const paidBefore = Number(collectTarget.payload?.paidAmount || 0);
+    const total = Number(collectTarget.payload?.amount || 0);
+    const due = Math.max(0, total - paidBefore);
     const amt = Number(payAmount) || 0;
     if (amt <= 0 || amt > due) {
       notify(`Enter an amount between ₹1 and ₹${due}.`, 'error');
@@ -478,10 +826,12 @@ export function FeesView({
     }
     setBusy(true);
     try {
-      const nextPaid = Number(collectTarget.payload?.paidAmount || 0) + amt;
-      const total = Number(collectTarget.payload?.amount || 0);
+      const nextPaid = paidBefore + amt;
+      const remainingAfter = Math.max(0, total - nextPaid);
       const nextStatus = nextPaid >= total ? 'PAID' : 'PARTIAL';
       const receiptNumber = `REC-${Date.now().toString().slice(-6)}`;
+      const paymentDate = new Date().toISOString().slice(0, 10);
+      const utrOrRef = payRef.trim() || 'Office Cash';
 
       await updateSchoolRecord({
         schoolId: session.schoolId,
@@ -507,13 +857,16 @@ export function FeesView({
           studentName: collectTarget.payload?.studentName,
           admissionNo: collectTarget.payload?.admissionNo,
           className: collectTarget.payload?.className,
+          feeType: collectTarget.payload?.feeType || 'Tuition Fee',
           feeTitle: collectTarget.payload?.title,
           totalAmount: total,
+          paidBefore,
           amountPaid: amt,
-          balanceRemaining: Math.max(0, total - nextPaid),
+          cumulativePaid: nextPaid,
+          balanceRemaining: remainingAfter,
           paymentMode: payMode,
-          utrOrRef: payRef.trim() || 'Office Cash',
-          paymentDate: new Date().toISOString().slice(0, 10),
+          utrOrRef,
+          paymentDate,
           collectedBy: session.name,
         },
         authUser,
@@ -526,11 +879,11 @@ export function FeesView({
         status: 'POSTED',
         payload: {
           entryType: 'INCOME',
-          category: 'Student Fees',
+          category: collectTarget.payload?.feeType || 'Student Fees',
           reference: receiptNumber,
           amount: amt,
           description: `${collectTarget.payload?.title} — ${collectTarget.payload?.studentName}`,
-          entryDate: new Date().toISOString().slice(0, 10),
+          entryDate: paymentDate,
         },
         authUser,
       });
@@ -541,17 +894,40 @@ export function FeesView({
           schoolName: session.schoolName,
           userEmail: collectTarget.payload.guardianEmail,
           title: `Fee Receipt ${receiptNumber}`,
-          body: `Payment of ${formatMoney(amt)} received for ${collectTarget.payload?.studentName} (${collectTarget.payload?.title}).`,
+          body: `Payment of ${formatMoney(amt)} received for ${collectTarget.payload?.studentName} (${collectTarget.payload?.title}). ${
+            remainingAfter === 0 ? 'Fee settled in full.' : `Remaining balance: ${formatMoney(remainingAfter)}.`
+          }`,
           category: 'FEE_RECEIPT',
           accessEmails: [collectTarget.payload.guardianEmail, session.authEmail],
         });
       }
 
+      setReceiptPreview({
+        receiptNumber,
+        studentName: collectTarget.payload?.studentName || 'Student',
+        admissionNo: collectTarget.payload?.admissionNo,
+        className: collectTarget.payload?.className,
+        feeTitle: collectTarget.payload?.title || 'School Fee',
+        paymentDate,
+        paymentMode: payMode,
+        utrOrRef,
+        totalAmount: total,
+        paidBefore,
+        paidNow: amt,
+        cumulativePaid: nextPaid,
+        balanceRemaining: remainingAfter,
+        collectedBy: session.name,
+      });
+
       setCollectTarget(null);
       setPayAmount('');
       setPayRef('');
       await load();
-      notify(`Payment collected · Receipt ${receiptNumber} generated.`);
+      notify(
+        remainingAfter === 0
+          ? `Full fee collected! Receipt ${receiptNumber} generated (No remaining dues).`
+          : `Payment collected! Receipt ${receiptNumber} generated · Remaining due: ${formatMoney(remainingAfter)}.`,
+      );
     } catch (err: any) {
       notify(err?.message || 'Unable to record fee payment.', 'error');
     } finally {
@@ -663,14 +1039,31 @@ export function FeesView({
     [fees],
   );
 
+  const feeClassOptions = useMemo(
+    () =>
+      Array.from(new Set(fees.map((f) => String(f.payload?.className || '').trim()).filter(Boolean))).sort((a, b) =>
+        a.localeCompare(b),
+      ),
+    [fees],
+  );
+
+  const feeTypeFilterOptions = useMemo(
+    () =>
+      Array.from(new Set(fees.map((f) => String(f.payload?.feeType || '').trim()).filter(Boolean))).sort((a, b) =>
+        a.localeCompare(b),
+      ),
+    [fees],
+  );
+
   const filteredDemands = useMemo(
     () =>
       fees.filter((f) => {
         if (demandStatusFilter && (f.status || 'PENDING') !== demandStatusFilter) return false;
         if (demandClassFilter && String(f.payload?.className || '').trim() !== demandClassFilter) return false;
+        if (demandTypeFilter && String(f.payload?.feeType || '').trim() !== demandTypeFilter) return false;
         return true;
       }),
-    [fees, demandStatusFilter, demandClassFilter],
+    [fees, demandStatusFilter, demandClassFilter, demandTypeFilter],
   );
 
   const filteredReceipts = useMemo(
@@ -700,13 +1093,21 @@ export function FeesView({
     [defaulters, defaulterClassFilter],
   );
 
+  const paidRosterCount = studentFeeRoster.filter((r) => r.status === 'PAID').length;
+  const unpaidRosterCount = studentFeeRoster.length - paidRosterCount;
+
   return (
     <div className="space-y-4">
+      {title && (
+        <div className="erp-glass rounded-2xl px-4 py-3 flex items-center justify-between gap-2">
+          <h3 className={`text-base font-bold ${theme === 'light' ? 'text-slate-900' : 'text-white'}`}>{title}</h3>
+        </div>
+      )}
       <div className="flex flex-wrap gap-2">
         {[
-          ['demands', 'Fee Demands & Collection'],
-          ['structures', 'Fee Structures'],
-          ['receipts', 'Receipts & PDF'],
+          ['demands', 'Tuition & Fee Demands'],
+          ['structures', 'Class Fee Structures'],
+          ['receipts', `Receipts & PDF (${receipts.length})`],
           ['refunds', 'Refund Workflow'],
           ['defaulters', `Defaulters (${defaulters.length})`],
         ].map(([k, label]) => (
@@ -714,10 +1115,12 @@ export function FeesView({
             key={k}
             type="button"
             onClick={() => setSubTab(k as any)}
-            className={`px-3.5 py-2 rounded-xl text-xs font-semibold transition ${
+            className={`px-3.5 py-2 rounded-xl text-xs font-semibold transition whitespace-nowrap cursor-pointer ${
               subTab === k
-                ? 'bg-gradient-to-r from-[#0ba7ff] to-[#6f46f5] text-white'
-                : 'border border-[#274d83] bg-[#081530] text-slate-300'
+                ? 'bg-gradient-to-r from-[#0ba7ff] to-[#6f46f5] text-white shadow-sm'
+                : theme === 'light'
+                  ? 'border border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                  : 'border border-[#274d83] bg-[#081530] text-slate-300'
             }`}
           >
             {label}
@@ -726,94 +1129,303 @@ export function FeesView({
       </div>
 
       {subTab === 'demands' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-          <form onSubmit={createDemand} className="erp-glass rounded-2xl p-4 sm:p-5 lg:col-span-4 space-y-3 h-fit">
-            <div className="flex items-center justify-between gap-2">
-              <h3 className="text-base font-bold text-white">Assign Student Fee Demand</h3>
-              {demandForm.studentId && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    const stu = students.find((s) => s.id === demandForm.studentId);
-                    if (!stu) return;
-                    const matchedRoom = hostelEnabled ? hostelRooms.find((r) => r.id === stu.payload?.hostelRoomId) : undefined;
-                    const matchedRoute = transportEnabled ? transportRoutes.find((r) => r.id === stu.payload?.transportRouteId) : undefined;
-                    const stuHostel = hostelEnabled && Boolean(stu.payload?.hostelRequired);
-                    const stuTransport = transportEnabled && Boolean(stu.payload?.transportRequired);
-                    const resolved = resolveClassOnboardingFees({
-                      classId: stu.payload?.classId || null,
-                      gradeName: stu.payload?.className || '',
-                      streamKey: stu.payload?.streamKey || '',
-                      feeStructures: structures,
-                      hostelRequired: stuHostel,
-                      selectedHostelRoom: matchedRoom,
-                      transportRequired: stuTransport,
-                      selectedTransportRoute: matchedRoute,
-                    });
-                    const monthlyTotal =
-                      resolved.tuitionFee +
-                      (stuHostel ? Number(stu.payload?.hostelFee || resolved.hostelFee) : 0) +
-                      (stuTransport ? Number(stu.payload?.transportFee || resolved.transportFee) : 0);
-                    setDemandForm((prev) => ({
-                      ...prev,
-                      title: `${stu.payload?.className || 'Class'} Monthly Tuition${stuHostel ? ' + Hostel' : ''}${stuTransport ? ' + Transport' : ''}`,
-                      amount: String(monthlyTotal || resolved.tuitionFee),
-                    }));
-                  }}
-                  className="text-[11px] font-semibold text-cyan-300 hover:underline"
+        <div className="space-y-4">
+          {/* Top Manageable Tuition & Bulk Class/Section Demand Builder */}
+          <form onSubmit={createBulkOrSingleDemands} className="erp-glass rounded-2xl p-4 sm:p-5 space-y-4">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h3 className={`text-base font-bold ${theme === 'light' ? 'text-slate-900' : 'text-white'}`}>
+                  Assign Tuition / Fee Demand (Class &amp; Section Wise)
+                </h3>
+                <p className={`text-xs mt-0.5 ${theme === 'light' ? 'text-slate-600' : 'text-slate-400'}`}>
+                  Select a Fee Type (like Tuition Fee or add your own custom type), Class &amp; Section. Students whose fee is already paid stay deselected automatically; unpaid students stay checked.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 text-xs font-semibold">
+                <span className={theme === 'light' ? 'text-slate-700' : 'text-slate-300'}>
+                  In Filter: <b>{studentFeeRoster.length}</b> ·
+                </span>
+                <span className={theme === 'light' ? 'text-emerald-700' : 'text-emerald-300'}>
+                  Paid (Unchecked): <b>{paidRosterCount}</b> ·
+                </span>
+                <span className={theme === 'light' ? 'text-amber-700' : 'text-amber-300'}>
+                  Unpaid / Pending: <b>{unpaidRosterCount}</b>
+                </span>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
+              <div className="lg:col-span-1">
+                <FeeTypeDropdown
+                  schoolId={session.schoolId}
+                  label="Fee Type *"
+                  value={demandForm.feeType}
+                  onChange={(nextType) =>
+                    handleDemandTypeOrClassChange(nextType, demandForm.classFilter, demandForm.sectionFilter)
+                  }
+                />
+              </div>
+              <label className={`block text-xs space-y-1 ${theme === 'light' ? 'text-slate-700' : 'text-slate-300'}`}>
+                <span className="font-semibold">Select Class</span>
+                <select
+                  className="erp-input"
+                  value={demandForm.classFilter}
+                  onChange={(e) => handleDemandTypeOrClassChange(demandForm.feeType, e.target.value, '')}
                 >
-                  Auto-fill Class Fee
-                </button>
-              )}
+                  <option value="">All Classes</option>
+                  {demandGradeOptions.map((g) => (
+                    <option key={g.label} value={g.label}>
+                      {g.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className={`block text-xs space-y-1 ${theme === 'light' ? 'text-slate-700' : 'text-slate-300'}`}>
+                <span className="font-semibold">Select Section</span>
+                <select
+                  className="erp-input"
+                  value={demandForm.sectionFilter}
+                  onChange={(e) =>
+                    handleDemandTypeOrClassChange(demandForm.feeType, demandForm.classFilter, e.target.value)
+                  }
+                >
+                  <option value="">All Sections</option>
+                  {demandSectionOptions.map((sec) => (
+                    <option key={sec} value={sec}>
+                      Section {sec}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className={`block text-xs space-y-1 lg:col-span-1 ${theme === 'light' ? 'text-slate-700' : 'text-slate-300'}`}>
+                <span className="font-semibold">Fee Demand Title *</span>
+                <input
+                  className="erp-input"
+                  required
+                  placeholder="e.g. December 2026 — Tuition Fee"
+                  value={demandForm.title}
+                  onChange={(e) => {
+                    setDemandTitleDirty(true);
+                    setDemandForm({ ...demandForm, title: e.target.value });
+                  }}
+                />
+              </label>
+              <div className="grid grid-cols-2 gap-2">
+                <label className={`block text-xs space-y-1 ${theme === 'light' ? 'text-slate-700' : 'text-slate-300'}`}>
+                  <span className="font-semibold">Amount (₹) *</span>
+                  <input
+                    type="number"
+                    min={1}
+                    className="erp-input"
+                    required
+                    value={demandForm.amount}
+                    onChange={(e) => setDemandForm({ ...demandForm, amount: e.target.value })}
+                  />
+                </label>
+                <label className={`block text-xs space-y-1 ${theme === 'light' ? 'text-slate-700' : 'text-slate-300'}`}>
+                  <span className="font-semibold">Concession</span>
+                  <input
+                    type="number"
+                    min={0}
+                    className="erp-input"
+                    value={demandForm.discount}
+                    onChange={(e) => setDemandForm({ ...demandForm, discount: e.target.value })}
+                  />
+                </label>
+              </div>
+              <div className={`text-xs space-y-1 ${theme === 'light' ? 'text-slate-700' : 'text-slate-300'}`}>
+                <span className="block font-semibold">Due Date</span>
+                <IndianDateInput
+                  value={demandForm.dueDate}
+                  onChange={(val) => setDemandForm({ ...demandForm, dueDate: val })}
+                  ariaLabel="Fee due date"
+                />
+              </div>
             </div>
-            <SearchableSelect
-              required
-              value={demandForm.studentId}
-              placeholder="Select Student *"
-              emptyOptionLabel="Select Student *"
-              searchPlaceholder="Search student name or class…"
-              options={students.map((s) => ({
-                value: s.id,
-                label: String(s.payload?.name || s.id),
-                subLabel: String(s.payload?.className || 'No Class'),
-              }))}
-              onChange={(sid) => {
-                const stu = students.find((s) => s.id === sid);
-                if (stu) {
-                  const stuHostel = hostelEnabled && Boolean(stu.payload?.hostelRequired);
-                  const stuTransport = transportEnabled && Boolean(stu.payload?.transportRequired);
-                  const resolved = resolveClassOnboardingFees({
-                    classId: stu.payload?.classId || null,
-                    gradeName: stu.payload?.className || '',
-                    streamKey: stu.payload?.streamKey || '',
-                    feeStructures: structures,
-                    hostelRequired: stuHostel,
-                    transportRequired: stuTransport,
-                  });
-                  const monthlyTotal =
-                    resolved.tuitionFee +
-                    (stuHostel ? Number(stu.payload?.hostelFee || resolved.hostelFee) : 0) +
-                    (stuTransport ? Number(stu.payload?.transportFee || resolved.transportFee) : 0);
-                  setDemandForm({
-                    ...demandForm,
-                    studentId: sid,
-                    title: `${stu.payload?.className || 'Class'} Tuition${stuHostel ? ' + Hostel' : ''}${stuTransport ? ' + Transport' : ''}`,
-                    amount: String(monthlyTotal || resolved.tuitionFee),
-                  });
-                } else {
-                  setDemandForm({ ...demandForm, studentId: sid });
-                }
-              }}
-            />
-            <input className="erp-input" required placeholder="Fee Title (e.g. Term 1 Tuition)" value={demandForm.title} onChange={(e) => setDemandForm({ ...demandForm, title: e.target.value })} />
-            <div className="grid grid-cols-2 gap-2">
-              <input type="number" className="erp-input" required placeholder="Amount ₹" value={demandForm.amount} onChange={(e) => setDemandForm({ ...demandForm, amount: e.target.value })} />
-              <input type="number" className="erp-input" placeholder="Concession ₹" value={demandForm.discount} onChange={(e) => setDemandForm({ ...demandForm, discount: e.target.value })} />
+
+            {/* Class & Section Student Checklist */}
+            <div
+              className={`rounded-xl border p-3 space-y-2.5 ${
+                theme === 'light' ? 'border-slate-200 bg-slate-50/70' : 'border-[#22467c] bg-[#07142e]/80'
+              }`}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="relative flex-1 min-w-[200px] max-w-sm">
+                  <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
+                  <input
+                    type="text"
+                    value={rosterSearch}
+                    onChange={(e) => setRosterSearch(e.target.value)}
+                    placeholder="Search student in this class/section…"
+                    className="erp-input !pl-8 !py-1.5 text-xs"
+                  />
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedStudentIds(getDefaultSelectedStudentIds(studentFeeRoster))}
+                    className="erp-btn-secondary text-[11px] !py-1 !px-2.5 whitespace-nowrap"
+                  >
+                    Select Unpaid Only ({unpaidRosterCount})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedStudentIds(studentFeeRoster.map((r) => r.studentId))}
+                    className="erp-btn-secondary text-[11px] !py-1 !px-2.5 whitespace-nowrap"
+                  >
+                    Select All
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedStudentIds([])}
+                    className="erp-btn-secondary text-[11px] !py-1 !px-2.5 whitespace-nowrap"
+                  >
+                    Clear
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={busy || selectedStudentIds.length === 0}
+                    className="erp-btn-primary text-xs !py-1.5 !px-3.5 whitespace-nowrap"
+                  >
+                    Assign Fee Demand ({selectedStudentIds.length})
+                  </button>
+                </div>
+              </div>
+
+              <div className="overflow-x-auto max-h-72 overflow-y-auto rounded-lg border border-inherit">
+                <table className="w-full text-xs text-left">
+                  <thead
+                    className={`sticky top-0 z-10 ${
+                      theme === 'light'
+                        ? 'bg-slate-100 text-slate-700 border-b border-slate-200'
+                        : 'bg-[#0b1f48] text-slate-300 border-b border-[#214275]'
+                    }`}
+                  >
+                    <tr>
+                      <th className="py-2 px-3 w-10">Pick</th>
+                      <th className="py-2 px-3">Student</th>
+                      <th className="py-2 px-3">Class &amp; Section</th>
+                      <th className="py-2 px-3">Fee Status</th>
+                      <th className="py-2 px-3 text-right">Paid / Balance</th>
+                      <th className="py-2 px-3 text-right">Quick Action</th>
+                    </tr>
+                  </thead>
+                  <tbody className={theme === 'light' ? 'divide-y divide-slate-200 bg-white' : 'divide-y divide-[#1b3664]'}>
+                    {filteredRoster.length === 0 ? (
+                      <tr>
+                        <td colSpan={6} className="py-6 text-center text-slate-400">
+                          No active students found in the selected Class &amp; Section.
+                        </td>
+                      </tr>
+                    ) : (
+                      filteredRoster.map((row) => {
+                        const checked = selectedStudentIds.includes(row.studentId);
+                        return (
+                          <tr
+                            key={row.studentId}
+                            className={
+                              checked
+                                ? theme === 'light'
+                                  ? 'bg-sky-50/70'
+                                  : 'bg-cyan-500/10'
+                                : theme === 'light'
+                                  ? 'hover:bg-slate-50'
+                                  : 'hover:bg-[#0d2148]/60'
+                            }
+                          >
+                            <td className="py-2 px-3">
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                aria-label={`Select ${row.studentName}`}
+                                onChange={(e) => {
+                                  if (e.target.checked) {
+                                    setSelectedStudentIds((prev) =>
+                                      prev.includes(row.studentId) ? prev : [...prev, row.studentId],
+                                    );
+                                  } else {
+                                    setSelectedStudentIds((prev) => prev.filter((id) => id !== row.studentId));
+                                  }
+                                }}
+                                className="w-4 h-4 rounded accent-sky-600 cursor-pointer"
+                              />
+                            </td>
+                            <td className="py-2 px-3">
+                              <p className={`font-bold ${theme === 'light' ? 'text-slate-900' : 'text-white'}`}>
+                                {row.studentName}
+                              </p>
+                              <p className="text-[11px] text-slate-400">{row.admissionNo || 'No Adm#'}</p>
+                            </td>
+                            <td className="py-2 px-3">
+                              <span className={theme === 'light' ? 'text-slate-700' : 'text-slate-200'}>
+                                {row.className}
+                              </span>
+                            </td>
+                            <td className="py-2 px-3">
+                              {row.status === 'NOT_ASSIGNED' ? (
+                                <span
+                                  className={`text-[11px] font-semibold ${
+                                    theme === 'light' ? 'text-slate-600' : 'text-slate-400'
+                                  }`}
+                                >
+                                  Not Assigned Yet
+                                </span>
+                              ) : (
+                                <StatusBadge status={row.status} />
+                              )}
+                            </td>
+                            <td className="py-2 px-3 text-right tabular-nums">
+                              {row.matchedFeeDoc ? (
+                                <div>
+                                  <span className={theme === 'light' ? 'text-emerald-700 font-semibold' : 'text-emerald-300 font-semibold'}>
+                                    Paid {formatMoney(row.paidAmount)}
+                                  </span>
+                                  {row.remainingAmount > 0 ? (
+                                    <p className={`text-[11px] font-bold ${theme === 'light' ? 'text-rose-700' : 'text-rose-300'}`}>
+                                      Due: {formatMoney(row.remainingAmount)}
+                                    </p>
+                                  ) : (
+                                    <p className={`text-[11px] ${theme === 'light' ? 'text-emerald-700' : 'text-emerald-300'}`}>
+                                      Settled
+                                    </p>
+                                  )}
+                                </div>
+                              ) : (
+                                <span className="text-slate-400">—</span>
+                              )}
+                            </td>
+                            <td className="py-2 px-3 text-right">
+                              {row.matchedFeeDoc && row.remainingAmount > 0 ? (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setCollectTarget(row.matchedFeeDoc);
+                                    setPayAmount(String(row.remainingAmount));
+                                  }}
+                                  className="erp-btn-primary text-[11px] !py-1 !px-2.5 whitespace-nowrap"
+                                >
+                                  Collect Fee
+                                </button>
+                              ) : row.status === 'PAID' ? (
+                                <span className={`text-[11px] font-semibold ${theme === 'light' ? 'text-emerald-700' : 'text-emerald-300'}`}>
+                                  Received
+                                </span>
+                              ) : (
+                                <span className="text-[11px] text-slate-400">Ready</span>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
             </div>
-            <input type="date" className="erp-input" value={demandForm.dueDate} onChange={(e) => setDemandForm({ ...demandForm, dueDate: e.target.value })} />
-            <button type="submit" disabled={busy} className="erp-btn-primary w-full">Assign Fee Demand</button>
           </form>
-          <div className="erp-glass rounded-2xl p-4 sm:p-5 lg:col-span-8">
+
+          {/* All Assigned Fee Demands Ledger */}
+          <div className="erp-glass rounded-2xl p-4 sm:p-5">
             <DataTable
               data={filteredDemands}
               rowKey={(r) => r.id}
@@ -850,20 +1462,66 @@ export function FeesView({
                       ]}
                     />
                   )}
+                  {feeTypeFilterOptions.length > 0 && (
+                    <FilterSelect
+                      label="Filter fee demands by fee type"
+                      value={demandTypeFilter}
+                      onChange={setDemandTypeFilter}
+                      options={[
+                        { value: '', label: 'All Fee Types' },
+                        ...feeTypeFilterOptions.map((t) => ({ value: t, label: t })),
+                      ]}
+                    />
+                  )}
                   <ClearFiltersButton
-                    activeCount={(demandStatusFilter ? 1 : 0) + (demandClassFilter ? 1 : 0)}
+                    activeCount={(demandStatusFilter ? 1 : 0) + (demandClassFilter ? 1 : 0) + (demandTypeFilter ? 1 : 0)}
                     onClick={() => {
                       setDemandStatusFilter('');
                       setDemandClassFilter('');
+                      setDemandTypeFilter('');
                     }}
                   />
                 </>
               }
               columns={[
                 { key: 'stu', header: 'Student', render: (r) => <div><b>{r.payload?.studentName}</b><p className="text-[11px] text-slate-400">{r.payload?.className}</p></div> },
-                { key: 'title', header: 'Fee', render: (r) => r.payload?.title },
-                { key: 'net', header: 'Net Due', render: (r) => <span className="tabular-nums">{formatMoney(r.payload?.amount)}</span> },
-                { key: 'paid', header: 'Paid', render: (r) => <span className="tabular-nums text-emerald-300">{formatMoney(r.payload?.paidAmount)}</span> },
+                {
+                  key: 'title',
+                  header: 'Fee Type & Title',
+                  render: (r) => (
+                    <div>
+                      <p className="font-medium">{r.payload?.title}</p>
+                      {r.payload?.feeType && (
+                        <p className="text-[11px] text-slate-400">{r.payload.feeType}</p>
+                      )}
+                    </div>
+                  ),
+                },
+                { key: 'net', header: 'Total Due', render: (r) => <span className="tabular-nums">{formatMoney(r.payload?.amount)}</span> },
+                {
+                  key: 'paid',
+                  header: 'Paid / Remaining',
+                  render: (r) => {
+                    const paid = Number(r.payload?.paidAmount || 0);
+                    const rem = Math.max(0, Number(r.payload?.amount || 0) - paid);
+                    return (
+                      <div className="tabular-nums">
+                        <span className={theme === 'light' ? 'text-emerald-700 font-semibold' : 'text-emerald-300 font-semibold'}>
+                          {formatMoney(paid)}
+                        </span>
+                        {rem > 0 ? (
+                          <p className={`text-[11px] font-semibold ${theme === 'light' ? 'text-rose-700' : 'text-rose-300'}`}>
+                            Bal: {formatMoney(rem)}
+                          </p>
+                        ) : (
+                          <p className={`text-[11px] ${theme === 'light' ? 'text-emerald-700' : 'text-emerald-300'}`}>
+                            Paid in Full
+                          </p>
+                        )}
+                      </div>
+                    );
+                  },
+                },
                 { key: 'status', header: 'Status', render: (r) => <StatusBadge status={r.status || 'PENDING'} /> },
                 {
                   key: 'act',
@@ -872,31 +1530,51 @@ export function FeesView({
                     const paidAmt = Number(r.payload?.paidAmount || 0);
                     const rem = Math.max(0, Number(r.payload?.amount || 0) - paidAmt);
                     return (
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex items-center justify-end gap-2">
                         {rem > 0 ? (
                           <button
                             type="button"
-                            onClick={() => {
+                            onClick={(e) => {
+                              e.stopPropagation();
                               setCollectTarget(r);
                               setPayAmount(String(rem));
                             }}
-                            className="erp-btn-primary text-[11px] !py-1 !px-2.5"
+                            className="erp-btn-primary text-[11px] !py-1 !px-2.5 whitespace-nowrap"
                           >
                             Collect
                           </button>
                         ) : (
-                          <span className="text-xs text-emerald-400">Settled</span>
+                          <span className={`text-xs font-semibold ${theme === 'light' ? 'text-emerald-700' : 'text-emerald-400'}`}>
+                            Settled
+                          </span>
                         )}
-                        {paidAmt === 0 && (
-                          <button
-                            type="button"
-                            onClick={() => setDeleteFeeTarget({ subcollection: 'fees', doc: r, label: `Fee demand for ${r.payload?.studentName}` })}
-                            className="p-1.5 rounded-lg border border-rose-500/40 text-rose-300 hover:bg-rose-500/20"
-                            title="Delete unpaid fee demand"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        )}
+                        <KebabActionMenu
+                          ariaLabel={`Actions for fee ${r.payload?.studentName || ''}`}
+                          items={[
+                            {
+                              key: 'collect',
+                              label: 'Collect Payment',
+                              variant: 'accent',
+                              hidden: rem <= 0,
+                              onClick: () => {
+                                setCollectTarget(r);
+                                setPayAmount(String(rem));
+                              },
+                            },
+                            {
+                              key: 'delete',
+                              label: 'Delete Unpaid Fee',
+                              variant: 'danger',
+                              hidden: paidAmt !== 0,
+                              onClick: () =>
+                                setDeleteFeeTarget({
+                                  subcollection: 'fees',
+                                  doc: r,
+                                  label: `Fee demand for ${r.payload?.studentName}`,
+                                }),
+                            },
+                          ]}
+                        />
                       </div>
                     );
                   },
@@ -1076,20 +1754,17 @@ export function FeesView({
                 </>
               ) : (
                 <>
-                  <input
-                    className="erp-input"
-                    placeholder={`Category (${[
-                      'Admission',
-                      'Tuition',
-                      hostelEnabled ? 'Hostel' : '',
-                      transportEnabled ? 'Transport' : '',
-                      'Lab',
-                      'Activity',
-                    ]
-                      .filter(Boolean)
-                      .join(', ')})`}
-                    value={structForm.category}
-                    onChange={(e) => setStructForm({ ...structForm, category: e.target.value })}
+                  <FeeTypeDropdown
+                    schoolId={session.schoolId}
+                    label="Fee Type / Category *"
+                    value={structForm.category || 'Tuition Fee'}
+                    onChange={(nextCat) =>
+                      setStructForm((prev) => ({
+                        ...prev,
+                        category: nextCat,
+                        title: editingStructure ? prev.title : prev.title || nextCat,
+                      }))
+                    }
                   />
                   <div className="grid grid-cols-2 gap-2">
                     <input
@@ -1245,46 +1920,50 @@ export function FeesView({
                     key: 'act',
                     header: 'Actions',
                     render: (r) => (
-                      <div className="flex gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setEditingStructure(r);
-                            const isPkg = Boolean(r.payload?.isClassPackage);
-                            setStructMode(isPkg ? 'package' : 'head');
-                            const cSel = r.payload?.classId
-                              ? r.payload.classId
-                              : r.payload?.gradeKey
-                                ? `catalog:${r.payload.gradeKey}`
-                                : '';
-                            setStructForm({
-                              title: r.payload?.title || '',
-                              category: r.payload?.category || 'Tuition',
-                              classSelection: cSel,
-                              streamKey: r.payload?.streamKey || '',
-                              admissionFee: String(r.payload?.admissionFee ?? '6000'),
-                              tuitionFee: String(r.payload?.tuitionFee ?? r.payload?.amount ?? '3500'),
-                              examLabFee: String(r.payload?.examLabFee ?? '800'),
-                              hostelFee: String(r.payload?.hostelFee ?? '4500'),
-                              transportFee: String(r.payload?.transportFee ?? '1500'),
-                              amount: String(r.payload?.amount || ''),
-                              frequency: r.payload?.frequency || 'Monthly',
-                            });
-                          }}
-                          className="p-1.5 rounded-lg border border-[#2a528a] text-sky-300 hover:bg-[#122b57]"
-                          title="Edit fee structure"
-                        >
-                          <Edit3 className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setDeleteFeeTarget({ subcollection: 'fee_structures', doc: r, label: `Structure ${r.payload?.title}` })}
-                          className="p-1.5 rounded-lg border border-rose-500/40 text-rose-300 hover:bg-rose-500/20"
-                          title="Delete fee structure"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
+                      <KebabActionMenu
+                        ariaLabel={`Actions for structure ${r.payload?.title || ''}`}
+                        items={[
+                          {
+                            key: 'edit',
+                            label: 'Edit Fee Structure',
+                            variant: 'accent',
+                            onClick: () => {
+                              setEditingStructure(r);
+                              const isPkg = Boolean(r.payload?.isClassPackage);
+                              setStructMode(isPkg ? 'package' : 'head');
+                              const cSel = r.payload?.classId
+                                ? r.payload.classId
+                                : r.payload?.gradeKey
+                                  ? `catalog:${r.payload.gradeKey}`
+                                  : '';
+                              setStructForm({
+                                title: r.payload?.title || '',
+                                category: r.payload?.category || 'Tuition',
+                                classSelection: cSel,
+                                streamKey: r.payload?.streamKey || '',
+                                admissionFee: String(r.payload?.admissionFee ?? '6000'),
+                                tuitionFee: String(r.payload?.tuitionFee ?? r.payload?.amount ?? '3500'),
+                                examLabFee: String(r.payload?.examLabFee ?? '800'),
+                                hostelFee: String(r.payload?.hostelFee ?? '4500'),
+                                transportFee: String(r.payload?.transportFee ?? '1500'),
+                                amount: String(r.payload?.amount || ''),
+                                frequency: r.payload?.frequency || 'Monthly',
+                              });
+                            },
+                          },
+                          {
+                            key: 'delete',
+                            label: 'Delete Fee Structure',
+                            variant: 'danger',
+                            onClick: () =>
+                              setDeleteFeeTarget({
+                                subcollection: 'fee_structures',
+                                doc: r,
+                                label: `Structure ${r.payload?.title}`,
+                              }),
+                          },
+                        ]}
+                      />
                     ),
                   },
                 ]}
@@ -1326,39 +2005,71 @@ export function FeesView({
               </button>
             }
             columns={[
-              { key: 'no', header: 'Receipt #', render: (r) => <span className="font-mono text-cyan-300">{r.payload?.receiptNumber}</span> },
-              { key: 'stu', header: 'Student', render: (r) => <b>{r.payload?.studentName}</b> },
+              { key: 'no', header: 'Receipt #', render: (r) => <span className={`font-mono font-semibold ${theme === 'light' ? 'text-sky-700' : 'text-cyan-300'}`}>{r.payload?.receiptNumber}</span> },
+              { key: 'stu', header: 'Student', render: (r) => <div><b>{r.payload?.studentName}</b><p className="text-[11px] text-slate-400">{r.payload?.className}</p></div> },
               { key: 'fee', header: 'Fee', render: (r) => r.payload?.feeTitle },
-              { key: 'amt', header: 'Paid', render: (r) => <span className="tabular-nums text-emerald-300">{formatMoney(r.payload?.amountPaid)}</span> },
+              {
+                key: 'amt',
+                header: 'Paid / Remaining',
+                render: (r) => {
+                  const rem = Math.max(0, Number(r.payload?.balanceRemaining || 0));
+                  return (
+                    <div className="tabular-nums">
+                      <span className={theme === 'light' ? 'text-emerald-700 font-semibold' : 'text-emerald-300 font-semibold'}>
+                        {formatMoney(r.payload?.amountPaid)}
+                      </span>
+                      <p className={`text-[11px] ${rem > 0 ? (theme === 'light' ? 'text-amber-700' : 'text-amber-300') : (theme === 'light' ? 'text-emerald-700' : 'text-emerald-300')}`}>
+                        {rem > 0 ? `Bal: ${formatMoney(rem)}` : 'Paid in Full'}
+                      </p>
+                    </div>
+                  );
+                },
+              },
               { key: 'mode', header: 'Mode / Ref', render: (r) => `${r.payload?.paymentMode} · ${r.payload?.utrOrRef}` },
               {
                 key: 'pdf',
-                header: 'PDF',
-                render: (r) => (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      generateFeeReceiptPdf({
-                        schoolName: session.schoolName,
-                        receiptNumber: r.payload?.receiptNumber,
-                        studentName: r.payload?.studentName,
-                        admissionNo: r.payload?.admissionNo,
-                        className: r.payload?.className,
-                        feeTitle: r.payload?.feeTitle,
-                        paymentDate: r.payload?.paymentDate,
-                        paymentMode: r.payload?.paymentMode,
-                        utrOrRef: r.payload?.utrOrRef,
-                        totalAmount: r.payload?.totalAmount,
-                        paidNow: r.payload?.amountPaid,
-                        balanceRemaining: r.payload?.balanceRemaining,
-                        collectedBy: r.payload?.collectedBy,
-                      })
-                    }
-                    className="erp-btn-secondary text-[11px] !py-1 !px-2.5"
-                  >
-                    <FileText className="w-3.5 h-3.5" /> Receipt PDF
-                  </button>
-                ),
+                header: 'Actions',
+                render: (r) => {
+                  const receiptData = {
+                    receiptNumber: r.payload?.receiptNumber,
+                    studentName: r.payload?.studentName,
+                    admissionNo: r.payload?.admissionNo,
+                    className: r.payload?.className,
+                    feeTitle: r.payload?.feeTitle,
+                    paymentDate: r.payload?.paymentDate,
+                    paymentMode: r.payload?.paymentMode,
+                    utrOrRef: r.payload?.utrOrRef,
+                    totalAmount: Number(r.payload?.totalAmount || 0),
+                    paidBefore: Number(r.payload?.paidBefore ?? Math.max(0, Number(r.payload?.totalAmount || 0) - Number(r.payload?.balanceRemaining || 0) - Number(r.payload?.amountPaid || 0))),
+                    paidNow: Number(r.payload?.amountPaid || 0),
+                    cumulativePaid: Number(r.payload?.cumulativePaid ?? Math.max(0, Number(r.payload?.totalAmount || 0) - Number(r.payload?.balanceRemaining || 0))),
+                    balanceRemaining: Number(r.payload?.balanceRemaining || 0),
+                    collectedBy: r.payload?.collectedBy,
+                  };
+                  return (
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setReceiptPreview(receiptData)}
+                        className="erp-btn-secondary text-[11px] !py-1 !px-2.5 whitespace-nowrap"
+                      >
+                        View
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          generateFeeReceiptPdf({
+                            schoolName: session.schoolName,
+                            ...receiptData,
+                          })
+                        }
+                        className="erp-btn-secondary text-[11px] !py-1 !px-2.5 whitespace-nowrap"
+                      >
+                        <FileText className="w-3.5 h-3.5" /> PDF
+                      </button>
+                    </div>
+                  );
+                },
               },
             ]}
           />
@@ -1485,36 +2196,211 @@ export function FeesView({
                   </span>
                 ),
               },
-              { key: 'due', header: 'Due Date', render: (r) => r.payload?.dueDate },
+              { key: 'due', header: 'Due Date', render: (r) => formatDateIN(r.payload?.dueDate) },
             ]}
           />
         </div>
       )}
 
       <Modal open={Boolean(collectTarget)} title={`Collect Fee — ${collectTarget?.payload?.studentName}`} onClose={() => setCollectTarget(null)} maxWidth="max-w-md">
-        <form onSubmit={collectPayment} className="space-y-3">
-          <label className="block text-xs text-slate-300 space-y-1">
-            <span>Amount to Collect (₹) *</span>
-            <input type="number" required className="erp-input" value={payAmount} onChange={(e) => setPayAmount(e.target.value)} />
-          </label>
-          <label className="block text-xs text-slate-300 space-y-1">
-            <span>Payment Mode</span>
-            <select className="erp-input" value={payMode} onChange={(e) => setPayMode(e.target.value)}>
-              <option>UPI</option>
-              <option>Cash</option>
-              <option>Bank Transfer</option>
-              <option>Cheque</option>
-            </select>
-          </label>
-          <label className="block text-xs text-slate-300 space-y-1">
-            <span>UTR / Reference</span>
-            <input className="erp-input" value={payRef} onChange={(e) => setPayRef(e.target.value)} placeholder="Optional for cash" />
-          </label>
-          <div className="flex justify-end gap-2 pt-2">
-            <button type="button" onClick={() => setCollectTarget(null)} className="erp-btn-secondary">Cancel</button>
-            <button type="submit" disabled={busy} className="erp-btn-primary">Confirm Collection</button>
-          </div>
-        </form>
+        {collectTarget && (() => {
+          const totalFee = Number(collectTarget.payload?.amount || 0);
+          const paidBefore = Number(collectTarget.payload?.paidAmount || 0);
+          const dueNow = Math.max(0, totalFee - paidBefore);
+          const entering = Math.max(0, Number(payAmount) || 0);
+          const afterBalance = Math.max(0, dueNow - entering);
+          return (
+            <form onSubmit={collectPayment} className="space-y-3">
+              <div
+                className={`rounded-xl border p-3 text-xs space-y-1.5 ${
+                  theme === 'light' ? 'border-slate-200 bg-slate-50 text-slate-800' : 'border-[#25497e] bg-[#081530] text-slate-200'
+                }`}
+              >
+                <p className="font-bold">{collectTarget.payload?.title} · {collectTarget.payload?.className}</p>
+                <div className="flex justify-between tabular-nums">
+                  <span>Total Fee Demand</span>
+                  <b>{formatMoney(totalFee)}</b>
+                </div>
+                <div className="flex justify-between tabular-nums">
+                  <span>Previously Paid</span>
+                  <b className={theme === 'light' ? 'text-emerald-700' : 'text-emerald-300'}>{formatMoney(paidBefore)}</b>
+                </div>
+                <div className="flex justify-between tabular-nums pt-1 border-t border-inherit">
+                  <span>Remaining Balance After This Payment</span>
+                  <b className={afterBalance === 0 ? (theme === 'light' ? 'text-emerald-700' : 'text-emerald-300') : (theme === 'light' ? 'text-amber-700' : 'text-amber-300')}>
+                    {afterBalance === 0 ? '₹0 (PAID IN FULL)' : formatMoney(afterBalance)}
+                  </b>
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                <div className="flex items-center justify-between text-xs">
+                  <span className={theme === 'light' ? 'text-slate-700 font-semibold' : 'text-slate-300 font-semibold'}>
+                    Amount to Collect (₹) *
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setPayAmount(String(dueNow))}
+                      className={`text-[11px] font-semibold hover:underline cursor-pointer ${theme === 'light' ? 'text-sky-700' : 'text-cyan-300'}`}
+                    >
+                      Full ({formatMoney(dueNow)})
+                    </button>
+                    {dueNow > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => setPayAmount(String(Math.round(dueNow / 2)))}
+                        className={`text-[11px] font-semibold hover:underline cursor-pointer ${theme === 'light' ? 'text-sky-700' : 'text-cyan-300'}`}
+                      >
+                        Half
+                      </button>
+                    )}
+                  </div>
+                </div>
+                <input type="number" min={1} max={dueNow} required className="erp-input" value={payAmount} onChange={(e) => setPayAmount(e.target.value)} />
+              </div>
+
+              <label className={`block text-xs space-y-1 ${theme === 'light' ? 'text-slate-700' : 'text-slate-300'}`}>
+                <span className="font-semibold">Payment Mode</span>
+                <select className="erp-input" value={payMode} onChange={(e) => setPayMode(e.target.value)}>
+                  <option>UPI</option>
+                  <option>Cash</option>
+                  <option>Bank Transfer</option>
+                  <option>Cheque</option>
+                </select>
+              </label>
+              <label className={`block text-xs space-y-1 ${theme === 'light' ? 'text-slate-700' : 'text-slate-300'}`}>
+                <span className="font-semibold">UTR / Reference</span>
+                <input className="erp-input" value={payRef} onChange={(e) => setPayRef(e.target.value)} placeholder="Optional for cash" />
+              </label>
+              <div className="flex justify-end gap-2 pt-2">
+                <button type="button" onClick={() => setCollectTarget(null)} className="erp-btn-secondary">Cancel</button>
+                <button type="submit" disabled={busy} className="erp-btn-primary">Confirm &amp; Generate Receipt</button>
+              </div>
+            </form>
+          );
+        })()}
+      </Modal>
+
+      {/* Auto-Generated Fee Receipt Preview Modal */}
+      <Modal
+        open={Boolean(receiptPreview)}
+        title={`Official Fee Receipt — ${receiptPreview?.receiptNumber || ''}`}
+        subtitle={receiptPreview?.studentName || ''}
+        onClose={() => setReceiptPreview(null)}
+        maxWidth="max-w-lg"
+      >
+        {receiptPreview && (() => {
+          const isPaidFull = receiptPreview.balanceRemaining <= 0;
+          return (
+            <div className="space-y-4">
+              <div className="rounded-xl border border-slate-300 bg-white text-slate-900 p-4 sm:p-5 space-y-3 shadow-sm">
+                <div className="flex items-start justify-between gap-2 border-b border-slate-200 pb-3">
+                  <div>
+                    <p className="text-sm font-extrabold uppercase text-slate-950">{session.schoolName}</p>
+                    <p className="text-[11px] text-slate-600">Official Fee Payment Receipt</p>
+                  </div>
+                  <div className="text-right text-xs">
+                    <p className="font-mono font-bold text-sky-700">{receiptPreview.receiptNumber}</p>
+                    <p className="text-[11px] text-slate-500">{formatDateIN(receiptPreview.paymentDate)}</p>
+                  </div>
+                </div>
+
+                <div
+                  className={`rounded-lg border px-3 py-2 text-xs font-bold flex items-center gap-2 ${
+                    isPaidFull
+                      ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
+                      : 'border-amber-300 bg-amber-50 text-amber-900'
+                  }`}
+                >
+                  <CheckCircle2 className="w-4 h-4 shrink-0" />
+                  <span>
+                    {isPaidFull
+                      ? 'PAID IN FULL — No remaining balance on this fee demand.'
+                      : `PARTIAL PAYMENT — Remaining Balance Due: ${formatMoney(receiptPreview.balanceRemaining)}`}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2 text-xs bg-slate-50 rounded-lg p-3 border border-slate-200">
+                  <div>
+                    <p className="text-slate-500 text-[11px]">Student</p>
+                    <p className="font-bold text-slate-950">{receiptPreview.studentName}</p>
+                  </div>
+                  <div>
+                    <p className="text-slate-500 text-[11px]">Class &amp; Adm No</p>
+                    <p className="font-semibold text-slate-900">
+                      {receiptPreview.className || '—'} · {receiptPreview.admissionNo || '—'}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-slate-500 text-[11px]">Mode &amp; Reference</p>
+                    <p className="font-semibold text-slate-900">
+                      {receiptPreview.paymentMode} · {receiptPreview.utrOrRef || 'Office Cash'}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-slate-500 text-[11px]">Collected By</p>
+                    <p className="font-semibold text-slate-900">{receiptPreview.collectedBy || session.name}</p>
+                  </div>
+                </div>
+
+                <div className="divide-y divide-slate-200 text-xs tabular-nums">
+                  <div className="flex justify-between py-1.5">
+                    <span className="text-slate-600">Total Demand ({receiptPreview.feeTitle})</span>
+                    <span className="font-semibold text-slate-900">{formatMoney(receiptPreview.totalAmount)}</span>
+                  </div>
+                  {receiptPreview.paidBefore > 0 && (
+                    <div className="flex justify-between py-1.5">
+                      <span className="text-slate-600">Previously Paid</span>
+                      <span className="text-slate-700">{formatMoney(receiptPreview.paidBefore)}</span>
+                    </div>
+                  )}
+                  <div className="flex justify-between py-1.5">
+                    <span className="font-bold text-slate-950">Paid Now (This Receipt)</span>
+                    <span className="font-extrabold text-emerald-700">{formatMoney(receiptPreview.paidNow)}</span>
+                  </div>
+                  <div className="flex justify-between py-1.5">
+                    <span className="text-slate-600">Cumulative Paid To Date</span>
+                    <span className="font-semibold text-slate-900">{formatMoney(receiptPreview.cumulativePaid)}</span>
+                  </div>
+                  <div className="flex justify-between py-2 font-bold">
+                    <span className={isPaidFull ? 'text-emerald-700' : 'text-rose-700'}>Remaining Balance Due</span>
+                    <span className={isPaidFull ? 'text-emerald-700' : 'text-rose-700'}>
+                      {formatMoney(receiptPreview.balanceRemaining)}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="pt-3 border-t border-slate-200 flex items-end justify-between text-[10px] text-slate-500">
+                  <div className="border border-dashed border-slate-400 px-3 py-2 rounded font-bold text-slate-600">
+                    SCHOOL SEAL / STAMP
+                  </div>
+                  <div className="border-t border-slate-400 pt-1 px-3 font-semibold text-slate-700">
+                    Accounts Officer / Sign
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap justify-end gap-2">
+                <button type="button" onClick={() => setReceiptPreview(null)} className="erp-btn-secondary">
+                  Close
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    generateFeeReceiptPdf({
+                      schoolName: session.schoolName,
+                      ...receiptPreview,
+                    })
+                  }
+                  className="erp-btn-primary"
+                >
+                  <Download className="w-4 h-4" /> Download Official Receipt PDF
+                </button>
+              </div>
+            </div>
+          );
+        })()}
       </Modal>
 
       <Modal open={refundModal} title="Request Fee Refund" onClose={() => setRefundModal(false)} maxWidth="max-w-md">
@@ -2660,7 +3546,7 @@ export function PayrollView({
                           </span>
                         </div>
                         <p className="text-[11px] text-slate-400 mt-0.5">
-                          {eff.employeeCode} · {eff.departmentName}
+                          {eff.designation || 'Staff'} · {eff.departmentName}
                         </p>
                         <p className="text-[10px] text-cyan-300/80 mt-0.5 tabular-nums">
                           Per Day: {formatMoney(Math.round(eff.perDaySalary))} · OT: ₹{eff.overtimeHourlyRate}/hr
@@ -2732,7 +3618,7 @@ export function PayrollView({
                           onClick={() => openSalarySetup(row.staffDoc)}
                           className="text-[11px] text-cyan-300 hover:text-cyan-200 underline flex items-center gap-1"
                         >
-                          <Edit3 className="w-3 h-3" /> Manage Allowances &amp; Deductions
+                          Manage Allowances &amp; Deductions
                         </button>
                       </td>
 
@@ -3069,40 +3955,35 @@ export function PayrollView({
               key: 'act',
               header: 'Workflow',
               render: (r) => (
-                <div className="flex flex-wrap gap-1.5">
-                  {r.status === 'DRAFT' && (
-                    <>
-                      <button type="button" disabled={busy} onClick={() => approveRun(r)} className="erp-btn-primary text-[11px] !py-1 !px-2.5">
-                        Approve Run
-                      </button>
-                      {isTopAuthority && (
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() => setPayModal(r)}
-                          className="erp-btn-secondary text-[11px] !py-1 !px-2.5 border-emerald-500/40 text-emerald-300"
-                          title="Approve and disburse directly with UTR"
-                        >
-                          Pay &amp; Post UTR
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => setDeleteRunTarget(r)}
-                        className="p-1.5 rounded-lg border border-rose-500/40 text-rose-300 hover:bg-rose-500/20"
-                        title="Delete draft payroll run"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </>
-                  )}
-                  {r.status === 'APPROVED' && (
-                    <button type="button" disabled={busy} onClick={() => setPayModal(r)} className="erp-btn-primary text-[11px] !py-1 !px-2.5">
-                      Pay &amp; Post UTR
-                    </button>
-                  )}
-                </div>
+                <KebabActionMenu
+                  ariaLabel={`Actions for payroll run ${r.payload?.month || ''}`}
+                  items={[
+                    {
+                      key: 'approve',
+                      label: 'Approve Payroll Run',
+                      variant: 'accent',
+                      disabled: busy,
+                      hidden: r.status !== 'DRAFT',
+                      onClick: () => approveRun(r),
+                    },
+                    {
+                      key: 'pay',
+                      label: 'Pay & Post UTR',
+                      variant: 'success',
+                      disabled: busy,
+                      hidden: !(r.status === 'APPROVED' || (r.status === 'DRAFT' && isTopAuthority)),
+                      onClick: () => setPayModal(r),
+                    },
+                    {
+                      key: 'delete',
+                      label: 'Delete Draft Run',
+                      variant: 'danger',
+                      disabled: busy,
+                      hidden: r.status !== 'DRAFT',
+                      onClick: () => setDeleteRunTarget(r),
+                    },
+                  ]}
+                />
               ),
             },
           ]}
@@ -3311,11 +4192,10 @@ export function PayrollView({
             </label>
             <label className="text-xs text-slate-300 space-y-1">
               <span>Effective From</span>
-              <input
-                type="date"
-                className="erp-input"
+              <IndianDateInput
                 value={salaryForm.effectiveFrom}
-                onChange={(e) => setSalaryForm({ ...salaryForm, effectiveFrom: e.target.value })}
+                onChange={(val) => setSalaryForm({ ...salaryForm, effectiveFrom: val })}
+                ariaLabel="Salary effective from date"
               />
             </label>
             <label className="text-xs text-slate-300 space-y-1">
@@ -3410,12 +4290,11 @@ export function PayrollView({
         <form onSubmit={saveQuickOvertime} className="space-y-3">
           <label className="block text-xs text-slate-300 space-y-1">
             <span>Date *</span>
-            <input
-              type="date"
+            <IndianDateInput
               required
-              className="erp-input"
               value={quickOtForm.date}
-              onChange={(e) => setQuickOtForm({ ...quickOtForm, date: e.target.value })}
+              onChange={(val) => setQuickOtForm({ ...quickOtForm, date: val })}
+              ariaLabel="Overtime date"
             />
           </label>
           <div className="grid grid-cols-2 gap-3">
@@ -4431,11 +5310,10 @@ export function ExpensesFundsView({
             </div>
             <label className="block text-xs text-slate-300 space-y-1">
               <span>Expected Date</span>
-              <input
-                type="date"
-                className="erp-input"
+              <IndianDateInput
                 value={reqForm.neededDate}
-                onChange={(e) => setReqForm({ ...reqForm, neededDate: e.target.value })}
+                onChange={(val) => setReqForm({ ...reqForm, neededDate: val })}
+                ariaLabel="Expected expense date"
               />
             </label>
             <label className="block text-xs text-slate-300 space-y-1">
@@ -4490,35 +5368,35 @@ export function ExpensesFundsView({
                 {
                   key: 'act',
                   header: 'Controls',
-                  render: (r) =>
-                    r.status === 'PENDING' ? (
-                      <button
-                        type="button"
-                        onClick={() => setDeleteFundTarget(r)}
-                        className="p-1.5 rounded-lg border border-rose-500/40 text-rose-300 hover:bg-rose-500/20"
-                        title="Delete pending request"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    ) : r.status === 'APPROVED' && expensesEnabled ? (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setEntryForm((prev) => ({
-                            ...prev,
-                            requestId: r.id,
-                            departmentId: r.payload?.departmentId || prev.departmentId,
-                            category: r.payload?.category || prev.category,
-                          }));
-                          setActiveScreen('entry');
-                        }}
-                        className="erp-btn-secondary text-[11px] !py-1 !px-2.5"
-                      >
-                        Record Bill
-                      </button>
-                    ) : (
-                      <span className="text-xs text-slate-500">—</span>
-                    ),
+                  render: (r) => (
+                    <KebabActionMenu
+                      ariaLabel={`Actions for expense request ${r.payload?.purpose || ''}`}
+                      items={[
+                        {
+                          key: 'record_bill',
+                          label: 'Record Expense Bill',
+                          variant: 'accent',
+                          hidden: !(r.status === 'APPROVED' && expensesEnabled),
+                          onClick: () => {
+                            setEntryForm((prev) => ({
+                              ...prev,
+                              requestId: r.id,
+                              departmentId: r.payload?.departmentId || prev.departmentId,
+                              category: r.payload?.category || prev.category,
+                            }));
+                            setActiveScreen('entry');
+                          },
+                        },
+                        {
+                          key: 'delete',
+                          label: 'Delete Pending Request',
+                          variant: 'danger',
+                          hidden: r.status !== 'PENDING',
+                          onClick: () => setDeleteFundTarget(r),
+                        },
+                      ]}
+                    />
+                  ),
                 },
               ]}
             />
@@ -4624,78 +5502,69 @@ export function ExpensesFundsView({
                   key: 'act',
                   header: 'Controls',
                   render: (r) => (
-                    <div className="flex flex-wrap gap-1.5">
-                      {canApproveFunds && r.status === 'PENDING' && (
-                        <>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setApproveTarget(r);
-                              setApproveAmount(String(r.payload?.requestedAmount || ''));
-                            }}
-                            className="erp-btn-primary text-[11px] !py-1 !px-2.5"
-                          >
-                            <CheckCircle2 className="w-3.5 h-3.5" /> Approve
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setRejectTarget(r);
-                              setRejectReason('');
-                            }}
-                            className="erp-btn-secondary text-[11px] !py-1 !px-2.5 border-rose-500/40 text-rose-300"
-                          >
-                            <XCircle className="w-3.5 h-3.5" /> Reject
-                          </button>
-                        </>
-                      )}
-                      {r.status === 'PENDING' && (
-                        <button
-                          type="button"
-                          onClick={() => setDeleteFundTarget(r)}
-                          className="p-1.5 rounded-lg border border-rose-500/40 text-rose-300 hover:bg-rose-500/20"
-                          title="Delete pending fund request"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      )}
-                      {canApproveFunds && r.status === 'APPROVED' && (
-                        <button
-                          type="button"
-                          onClick={() => {
+                    <KebabActionMenu
+                      ariaLabel={`Actions for fund request ${r.payload?.purpose || ''}`}
+                      items={[
+                        {
+                          key: 'approve',
+                          label: 'Approve Request',
+                          variant: 'success',
+                          hidden: !(canApproveFunds && r.status === 'PENDING'),
+                          onClick: () => {
+                            setApproveTarget(r);
+                            setApproveAmount(String(r.payload?.requestedAmount || ''));
+                          },
+                        },
+                        {
+                          key: 'reject',
+                          label: 'Reject Request',
+                          variant: 'warning',
+                          hidden: !(canApproveFunds && r.status === 'PENDING'),
+                          onClick: () => {
+                            setRejectTarget(r);
+                            setRejectReason('');
+                          },
+                        },
+                        {
+                          key: 'delete',
+                          label: 'Delete Pending Request',
+                          variant: 'danger',
+                          hidden: r.status !== 'PENDING',
+                          onClick: () => setDeleteFundTarget(r),
+                        },
+                        {
+                          key: 'disburse',
+                          label: 'Disburse Funds',
+                          variant: 'accent',
+                          hidden: !(canApproveFunds && r.status === 'APPROVED'),
+                          onClick: () => {
                             setDisbTarget(r);
                             setDisbForm({ amount: String(r.payload?.approvedAmount || ''), utr: '' });
-                          }}
-                          className="erp-btn-primary text-[11px] !py-1 !px-2.5"
-                        >
-                          Disburse
-                        </button>
-                      )}
-                      {r.status === 'APPROVED' && (
-                        <>
-                          {expensesEnabled && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setEntryForm((prev) => ({
-                                  ...prev,
-                                  requestId: r.id,
-                                  departmentId: r.payload?.departmentId || prev.departmentId,
-                                  category: r.payload?.category || prev.category,
-                                }));
-                                setActiveScreen('entry');
-                              }}
-                              className="erp-btn-secondary text-[11px] !py-1 !px-2.5"
-                            >
-                              Add Bill
-                            </button>
-                          )}
-                          <button type="button" onClick={() => setSettleTarget(r)} className="erp-btn-secondary text-[11px] !py-1 !px-2.5">
-                            Settle
-                          </button>
-                        </>
-                      )}
-                    </div>
+                          },
+                        },
+                        {
+                          key: 'add_bill',
+                          label: 'Add Expense Bill',
+                          hidden: !(r.status === 'APPROVED' && expensesEnabled),
+                          onClick: () => {
+                            setEntryForm((prev) => ({
+                              ...prev,
+                              requestId: r.id,
+                              departmentId: r.payload?.departmentId || prev.departmentId,
+                              category: r.payload?.category || prev.category,
+                            }));
+                            setActiveScreen('entry');
+                          },
+                        },
+                        {
+                          key: 'settle',
+                          label: 'Settle Account',
+                          variant: 'success',
+                          hidden: r.status !== 'APPROVED',
+                          onClick: () => setSettleTarget(r),
+                        },
+                      ]}
+                    />
                   ),
                 },
               ]}
@@ -4825,12 +5694,11 @@ export function ExpensesFundsView({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <label className="text-xs text-slate-300 space-y-1">
                 <span>Expense Date *</span>
-                <input
-                  type="date"
+                <IndianDateInput
                   required
-                  className="erp-input"
                   value={entryForm.expenseDate}
-                  onChange={(e) => setEntryForm({ ...entryForm, expenseDate: e.target.value })}
+                  onChange={(val) => setEntryForm({ ...entryForm, expenseDate: val })}
+                  ariaLabel="Expense date"
                 />
               </label>
               <label className="text-xs text-slate-300 space-y-1">
@@ -4946,7 +5814,7 @@ export function ExpensesFundsView({
                 </>
               }
               columns={[
-                { key: 'date', header: 'Date', render: (r) => <span className="text-xs tabular-nums">{r.expDate}</span> },
+                { key: 'date', header: 'Date', render: (r) => <span className="text-xs tabular-nums">{formatDateIN(r.expDate)}</span> },
                 {
                   key: 'title',
                   header: 'Particulars & Category',
@@ -4979,7 +5847,7 @@ export function ExpensesFundsView({
                   key: 'bills',
                   header: 'Photos & Action',
                   render: (r) => (
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center justify-end gap-2">
                       {r.attachments.length > 0 ? (
                         <button
                           type="button"
@@ -4991,16 +5859,25 @@ export function ExpensesFundsView({
                       ) : (
                         <span className="text-xs text-slate-500">—</span>
                       )}
-                      {canApproveFunds && (
-                        <button
-                          type="button"
-                          onClick={() => setDeleteExpenseTarget(r.doc)}
-                          className="p-1 rounded border border-rose-500/40 text-rose-300 hover:bg-rose-500/20"
-                          title="Delete expense entry"
-                        >
-                          <Trash2 className="w-3 h-3" />
-                        </button>
-                      )}
+                      <KebabActionMenu
+                        ariaLabel={`Actions for expense ${r.title}`}
+                        items={[
+                          {
+                            key: 'bills',
+                            label: 'View Attached Bills',
+                            variant: 'accent',
+                            hidden: r.attachments.length === 0,
+                            onClick: () => setGalleryTarget({ title: `${r.title} — Bills`, items: r.attachments }),
+                          },
+                          {
+                            key: 'delete',
+                            label: 'Delete Expense Entry',
+                            variant: 'danger',
+                            hidden: !canApproveFunds,
+                            onClick: () => setDeleteExpenseTarget(r.doc),
+                          },
+                        ]}
+                      />
                     </div>
                   ),
                 },
@@ -5219,7 +6096,7 @@ export function ExpensesFundsView({
                 rowKey={(r) => r.doc.id}
                 searchPlaceholder="Search particulars, vendor, bill ref…"
                 columns={[
-                  { key: 'date', header: 'Date', render: (r) => <span className="tabular-nums text-xs">{r.expDate}</span> },
+                  { key: 'date', header: 'Date', render: (r) => <span className="tabular-nums text-xs">{formatDateIN(r.expDate)}</span> },
                   { key: 'title', header: 'Particulars', render: (r) => <b>{r.title}</b> },
                   { key: 'cat', header: 'Category', render: (r) => <span className="text-xs text-cyan-300">{r.category}</span> },
                   { key: 'dept', header: 'Department', render: (r) => r.department },
@@ -5388,40 +6265,36 @@ export function ExpensesFundsView({
                         </p>
                       )}
                     </div>
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setCatForm({
-                            id: c.id,
-                            name: String(c.payload?.name || ''),
-                            description: String(c.payload?.description || ''),
-                            budgetLimit: c.payload?.budgetLimit ? String(c.payload.budgetLimit) : '',
-                          })
-                        }
-                        className="p-1.5 rounded border border-cyan-500/40 text-cyan-300 hover:bg-cyan-500/15"
-                        title="Edit category"
-                      >
-                        <Edit3 className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => toggleCategoryStatus(c)}
-                        className="erp-btn-secondary text-[11px] !py-1 !px-2"
-                      >
-                        {c.status === 'INACTIVE' ? 'Activate' : 'Disable'}
-                      </button>
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => removeCategoryDoc(c)}
-                        className="p-1.5 rounded border border-rose-500/40 text-rose-300 hover:bg-rose-500/20"
-                        title="Delete category"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
+                    <KebabActionMenu
+                      ariaLabel={`Actions for category ${c.payload?.name || ''}`}
+                      items={[
+                        {
+                          key: 'edit',
+                          label: 'Edit Category',
+                          variant: 'accent',
+                          onClick: () =>
+                            setCatForm({
+                              id: c.id,
+                              name: String(c.payload?.name || ''),
+                              description: String(c.payload?.description || ''),
+                              budgetLimit: c.payload?.budgetLimit ? String(c.payload.budgetLimit) : '',
+                            }),
+                        },
+                        {
+                          key: 'toggle',
+                          label: c.status === 'INACTIVE' ? 'Activate Category' : 'Disable Category',
+                          disabled: busy,
+                          onClick: () => toggleCategoryStatus(c),
+                        },
+                        {
+                          key: 'delete',
+                          label: 'Delete Category',
+                          variant: 'danger',
+                          disabled: busy,
+                          onClick: () => removeCategoryDoc(c),
+                        },
+                      ]}
+                    />
                   </div>
                 ))}
               </div>

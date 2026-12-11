@@ -2,23 +2,19 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { User } from '../../lib/authTypes';
 import {
   AlertTriangle,
-  Archive,
   ArrowRightLeft,
   ArrowUpCircle,
   BedDouble,
   BookOpen,
   Bus,
   CalendarClock,
-  Check,
   Download,
-  Edit3,
-  Eye,
   FileCheck2,
+  FileText,
   GraduationCap,
   Plus,
   Printer,
   Sparkles,
-  Trash2,
   UserPlus,
 } from 'lucide-react';
 import {
@@ -27,19 +23,16 @@ import {
   deleteSchoolRecord,
   issueStudentTransferCertificate,
   listSchoolSubcollection,
-  promoteStudentsSession,
   tsToIso,
   updateSchoolRecord,
 } from '../../lib/erpDb';
+import { formatDateIN } from '../../lib/dateFormat';
 import { downloadXlsx } from '../../lib/exports';
 import {
-  buildMergedClassOptions,
   getClassSortOrder,
   getStandardClassSpec,
   getStreamOption,
-  isSeniorSecondaryClass,
   normalizeGradeKey,
-  SENIOR_STREAMS,
   STANDARD_CLASS_CATALOG,
 } from '../../lib/academicCatalog';
 import { AttachmentItem, PortalSession, SchoolEntityDoc } from '../../lib/types';
@@ -48,12 +41,12 @@ import {
   AttachmentGalleryModal,
   ClearFiltersButton,
   ConfirmDialog,
-  CustomFieldInputs,
   DataTable,
   FilterSelect,
   formatMoney,
+  IndianDateInput,
+  KebabActionMenu,
   Modal,
-  MultiAttachmentInput,
   SearchableSelect,
   StatusBadge,
 } from '../../components/UiPrimitives';
@@ -64,11 +57,17 @@ export function StudentsView({
   authUser,
   notify,
   restrictedClassIds,
+  initialStatusFilter = 'ACTIVE',
+  onOpenPromotion,
+  onOpenTcPage,
 }: {
   session: PortalSession;
   authUser: User;
   notify: (msg: string, type?: 'success' | 'error') => void;
   restrictedClassIds?: string[];
+  initialStatusFilter?: 'ACTIVE' | 'ALL' | 'ARCHIVED' | 'TRANSFERRED' | 'ALUMNI';
+  onOpenPromotion?: () => void;
+  onOpenTcPage?: (student?: SchoolEntityDoc<any>) => void;
 }) {
   const [students, setStudents] = useState<Array<SchoolEntityDoc<any>>>([]);
   const [classes, setClasses] = useState<Array<SchoolEntityDoc<any>>>([]);
@@ -84,7 +83,7 @@ export function StudentsView({
   const [tcRecords, setTcRecords] = useState<Array<SchoolEntityDoc<any>>>([]);
 
   const [classFilter, setClassFilter] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'ACTIVE' | 'ALL' | 'ARCHIVED' | 'TRANSFERRED' | 'ALUMNI'>('ACTIVE');
+  const [statusFilter, setStatusFilter] = useState<'ACTIVE' | 'ALL' | 'ARCHIVED' | 'TRANSFERRED' | 'ALUMNI'>(initialStatusFilter);
   const [genderFilter, setGenderFilter] = useState('');
   const [facilityFilter, setFacilityFilter] = useState<'' | 'HOSTEL' | 'TRANSPORT'>('');
   const [formOpen, setFormOpen] = useState(false);
@@ -92,26 +91,6 @@ export function StudentsView({
   const [profileStudent, setProfileStudent] = useState<SchoolEntityDoc<any> | null>(null);
   const [galleryTarget, setGalleryTarget] = useState<{ title: string; items: AttachmentItem[] } | null>(null);
   const [confirmAction, setConfirmAction] = useState<{ student: SchoolEntityDoc<any>; type: 'archive' | 'delete' } | null>(null);
-
-  // Batch Session Promotion Wizard state
-  const [promoWizardOpen, setPromoWizardOpen] = useState(false);
-  const [promoFromSession, setPromoFromSession] = useState('2025-26');
-  const [promoToSession, setPromoToSession] = useState('2026-27');
-  const [promoClassFilter, setPromoClassFilter] = useState('');
-  const [promoAutoFees, setPromoAutoFees] = useState(true);
-  const [promoDrafts, setPromoDrafts] = useState<
-    Record<
-      string,
-      {
-        selected: boolean;
-        outcome: 'PASS' | 'FAIL' | 'GRADUATE';
-        targetClassId: string;
-        targetSection: string;
-        discount: string;
-        remarks: string;
-      }
-    >
-  >({});
 
   // Real-World Transfer Certificate (TC) state
   const [tcModalStudent, setTcModalStudent] = useState<SchoolEntityDoc<any> | null>(null);
@@ -168,6 +147,10 @@ export function StudentsView({
     load();
   }, [session.schoolId, enabledModules.join(',')]);
 
+  useEffect(() => {
+    setStatusFilter(initialStatusFilter);
+  }, [initialStatusFilter]);
+
   const sortedClasses = useMemo(
     () =>
       [...classes].sort(
@@ -182,8 +165,6 @@ export function StudentsView({
     if (!restrictedClassIds) return sortedClasses;
     return sortedClasses.filter((c) => restrictedClassIds.includes(c.id));
   }, [sortedClasses, restrictedClassIds]);
-
-  const mergedPromoTargets = useMemo(() => buildMergedClassOptions(sortedClasses), [sortedClasses]);
 
   const canCreateStudent = hasAccess('students', 'create');
   const canEditStudent = hasAccess('students', 'edit');
@@ -548,170 +529,6 @@ export function StudentsView({
     }
   }
 
-  function suggestNextClassOption(student: SchoolEntityDoc<any>): {
-    outcome: 'PASS' | 'FAIL' | 'GRADUATE';
-    targetValue: string;
-    section: string;
-  } {
-    const curOrder = getClassSortOrder(student.payload?.className || '');
-    const curGradeKey = normalizeGradeKey(student.payload?.gradeKey || student.payload?.className || '');
-    const maxOrder = Math.max(...STANDARD_CLASS_CATALOG.map((c) => c.order));
-    if (curOrder >= maxOrder || curGradeKey === 'class_12') {
-      return { outcome: 'GRADUATE', targetValue: '', section: student.payload?.section || 'A' };
-    }
-    const nextStd = STANDARD_CLASS_CATALOG.find((c) => c.order > curOrder);
-    if (nextStd) {
-      const matchedMerged = mergedPromoTargets.find((m) => m.gradeKey === nextStd.key);
-      if (matchedMerged) {
-        return {
-          outcome: 'PASS',
-          targetValue: matchedMerged.value,
-          section: student.payload?.section || matchedMerged.section || 'A',
-        };
-      }
-    }
-    const nextExisting = sortedClasses.find((c) => getClassSortOrder(c.payload?.name || '') > curOrder);
-    if (nextExisting) {
-      return {
-        outcome: 'PASS',
-        targetValue: nextExisting.id,
-        section: student.payload?.section || nextExisting.payload?.section || 'A',
-      };
-    }
-    return { outcome: 'PASS', targetValue: '', section: student.payload?.section || 'A' };
-  }
-
-  function openPromotionWizard(focusStudent?: SchoolEntityDoc<any>) {
-    const rawFrom = String(focusStudent?.payload?.academicSession || '2025-26').replace('–', '-');
-    const yearMatch = /^(\d{4})/.exec(rawFrom);
-    const nextYear = yearMatch ? Number(yearMatch[1]) + 1 : 2026;
-    const computedTo = `${nextYear}-${String((nextYear + 1) % 100).padStart(2, '0')}`;
-
-    setPromoFromSession(rawFrom);
-    setPromoToSession(computedTo);
-    setPromoClassFilter(focusStudent?.payload?.classId || classFilter || '');
-    setPromoAutoFees(true);
-
-    const eligible = students.filter(
-      (s) => s.status !== 'TRANSFERRED' && s.status !== 'ARCHIVED' && s.status !== 'ALUMNI',
-    );
-    const nextDrafts: typeof promoDrafts = {};
-    for (const s of eligible) {
-      const suggestion = suggestNextClassOption(s);
-      nextDrafts[s.id] = {
-        selected: focusStudent ? s.id === focusStudent.id : true,
-        outcome: suggestion.outcome,
-        targetClassId: suggestion.targetValue,
-        targetSection: suggestion.section,
-        discount: '0',
-        remarks: '',
-      };
-    }
-    setPromoDrafts(nextDrafts);
-    setPromoWizardOpen(true);
-  }
-
-  async function submitBatchPromotion(e: React.FormEvent) {
-    e.preventDefault();
-    const fromS = promoFromSession.trim();
-    const toS = promoToSession.trim();
-    if (!fromS || !toS || fromS === toS) {
-      notify('From Session and To Session must be valid and different (e.g. 2025-26 → 2026-27).', 'error');
-      return;
-    }
-
-    const candidates = students.filter((s) => {
-      const st = s.status || 'ACTIVE';
-      if (st === 'TRANSFERRED' || st === 'ARCHIVED' || st === 'ALUMNI') return false;
-      if (promoClassFilter && s.payload?.classId !== promoClassFilter) return false;
-      return promoDrafts[s.id]?.selected;
-    });
-
-    if (candidates.length === 0) {
-      notify('Select at least one active student to promote or retain.', 'error');
-      return;
-    }
-
-    for (const s of candidates) {
-      const d = promoDrafts[s.id];
-      if (d?.outcome === 'PASS' && !d.targetClassId) {
-        notify(`Choose target class for "${s.payload?.name}" or mark FAIL / GRADUATE.`, 'error');
-        return;
-      }
-    }
-
-    setBusy(true);
-    try {
-      // Auto-create any catalog:* target classes first so backend receives real classIds
-      const createdCatalogMap = new Map<string, string>();
-      for (const s of candidates) {
-        const d = promoDrafts[s.id];
-        if (d.outcome === 'PASS' && d.targetClassId.startsWith('catalog:') && !createdCatalogMap.has(d.targetClassId)) {
-          const gradeKey = d.targetClassId.replace('catalog:', '');
-          const existing = classes.find((c) => normalizeGradeKey(c.payload?.name || '') === gradeKey);
-          if (existing) {
-            createdCatalogMap.set(d.targetClassId, existing.id);
-          } else {
-            const spec = STANDARD_CLASS_CATALOG.find((c) => c.key === gradeKey);
-            const created = await createSchoolRecord({
-              schoolId: session.schoolId,
-              subcollection: 'classes',
-              recordType: 'class',
-              payload: {
-                name: spec?.name || gradeKey,
-                section: d.targetSection || 'A',
-                roomNo: spec?.defaultRoom || '',
-                capacity: 40,
-                classTeacherId: '',
-                classTeacherName: '',
-              },
-              authUser,
-              auditAction: 'CLASS_AUTO_CREATED',
-              actorName: session.name,
-            });
-            createdCatalogMap.set(d.targetClassId, created.id);
-          }
-        }
-      }
-
-      const payloadItems = candidates.map((s) => {
-        const d = promoDrafts[s.id];
-        const resolvedTargetId =
-          d.outcome === 'PASS'
-            ? createdCatalogMap.get(d.targetClassId) || d.targetClassId
-            : '';
-        return {
-          studentId: s.id,
-          outcome: d.outcome,
-          targetClassId: resolvedTargetId,
-          targetSection: d.targetSection || s.payload?.section || 'A',
-          discount: Math.max(0, Number(d.discount || 0)),
-          remarks: d.remarks || '',
-        };
-      });
-
-      const res = await promoteStudentsSession(authUser, session.schoolId, {
-        fromSession: fromS,
-        toSession: toS,
-        autoAssignFees: promoAutoFees,
-        items: payloadItems,
-      });
-
-      const totalFeesAssigned = res.results.reduce((sum, r) => sum + Number(r.feeAssigned || 0), 0);
-      setPromoWizardOpen(false);
-      await load();
-      notify(
-        `Session ${res.toSession} completed for ${res.processedCount} student(s)${
-          totalFeesAssigned > 0 ? ` · ${formatMoney(totalFeesAssigned)} fees auto-assigned` : ''
-        }.`,
-      );
-    } catch (err: any) {
-      notify(err?.message || 'Unable to process session promotion.', 'error');
-    } finally {
-      setBusy(false);
-    }
-  }
-
   function openTcModal(student: SchoolEntityDoc<any>) {
     setTcModalStudent(student);
     setTcForm({
@@ -870,18 +687,18 @@ export function StudentsView({
             <>
               <button
                 type="button"
-                onClick={() => setTcRegistryOpen(true)}
+                onClick={() => (onOpenTcPage ? onOpenTcPage() : setTcRegistryOpen(true))}
                 className="erp-btn-secondary text-xs"
               >
-                <FileCheck2 className="w-3.5 h-3.5 text-amber-300" /> TC Registry ({tcRecords.length})
+                <FileCheck2 className="w-3.5 h-3.5 text-amber-500" /> TC Registry &amp; Issue ({tcRecords.length})
               </button>
-              {canEditStudent && (
+              {canEditStudent && onOpenPromotion && (
                 <button
                   type="button"
-                  onClick={() => openPromotionWizard()}
-                  className="erp-btn-secondary text-xs !border-emerald-500/40 !text-emerald-200 hover:!bg-emerald-500/15"
+                  onClick={() => onOpenPromotion()}
+                  className="erp-btn-secondary text-xs font-semibold"
                 >
-                  <ArrowUpCircle className="w-3.5 h-3.5" /> Session Promotion
+                  <ArrowUpCircle className="w-3.5 h-3.5 text-emerald-500" /> Session Promotion
                 </button>
               )}
               <button
@@ -916,17 +733,6 @@ export function StudentsView({
           }
           columns={[
             {
-              key: 'adm',
-              header: 'Admission / Roll',
-              sortValue: (r) => r.payload?.admissionNo || '',
-              render: (r) => (
-                <div>
-                  <span className="font-mono text-xs text-cyan-300">{r.payload?.admissionNo}</span>
-                  {r.payload?.rollNo && <p className="text-[11px] text-slate-400">Roll #{r.payload.rollNo}</p>}
-                </div>
-              ),
-            },
-            {
               key: 'name',
               header: 'Student',
               sortValue: (r) => r.payload?.name || '',
@@ -936,21 +742,36 @@ export function StudentsView({
                 return (
                   <div className="flex items-center gap-2.5">
                     {photo ? (
-                      <img src={photo.dataUrl} alt={r.payload?.name} className="w-8 h-8 rounded-full object-cover border border-cyan-400/40 shrink-0" />
+                      <img src={photo.dataUrl} alt={r.payload?.name} className="w-9 h-9 rounded-full object-cover border border-cyan-400/40 shrink-0" />
                     ) : (
-                      <div className="w-8 h-8 rounded-full bg-[#102652] border border-[#284e84] flex items-center justify-center text-[10px] font-bold text-cyan-300 shrink-0">
+                      <div className="w-9 h-9 rounded-full bg-[#102652] border border-[#284e84] flex items-center justify-center text-[10px] font-bold text-cyan-300 shrink-0">
                         {String(r.payload?.name || 'S').slice(0, 2).toUpperCase()}
                       </div>
                     )}
-                    <div>
-                      <b className="text-white">{r.payload?.name}</b>
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <b className="text-white">{r.payload?.name}</b>
+                        {r.payload?.rollNo && (
+                          <span className="px-1.5 py-0.5 rounded bg-cyan-500/15 border border-cyan-400/35 text-[10px] font-semibold text-cyan-200 tabular-nums">
+                            Roll #{r.payload.rollNo}
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-[11px] text-slate-300 truncate">
+                        Father / Guardian: {r.payload?.guardianName || '—'}
+                        {r.payload?.guardianPhone ? ` · ${r.payload.guardianPhone}` : ''}
+                      </p>
                       <p className="text-[11px] text-slate-400">
-                        {r.payload?.gender} · {r.payload?.dob || 'DOB N/A'}
+                        {r.payload?.gender || '—'} · DOB: {formatDateIN(r.payload?.dob)}
                         {atts.length > 0 && (
                           <button
                             type="button"
-                            onClick={() => setGalleryTarget({ title: `${r.payload?.name} — Documents`, items: atts })}
-                            className="ml-2 text-cyan-300 underline"
+                            data-no-row-click="true"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setGalleryTarget({ title: `${r.payload?.name} — Documents`, items: atts });
+                            }}
+                            className="ml-2 text-cyan-300 underline font-medium"
                           >
                             {atts.length} doc(s)
                           </button>
@@ -963,38 +784,28 @@ export function StudentsView({
             },
             {
               key: 'class',
-              header: 'Class, Stream & Facilities',
+              header: 'Class',
               sortValue: (r) => r.payload?.className || '',
               render: (r) => (
                 <div className="space-y-1">
                   <div className="font-semibold text-white">{r.payload?.className || 'Unassigned'}</div>
                   <div className="flex flex-wrap gap-1">
                     {r.payload?.streamLabel && (
-                      <span className="px-1.5 py-0.5 rounded bg-indigo-500/20 border border-indigo-400/35 text-[10px] text-indigo-200">
+                      <span className="px-2 py-0.5 rounded-md bg-indigo-500/20 border border-indigo-400/40 text-[10px] font-semibold text-indigo-200">
                         {r.payload.streamLabel}
                       </span>
                     )}
                     {hostelEnabled && r.payload?.hostelRequired && (
-                      <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-violet-500/20 border border-violet-400/35 text-[10px] text-violet-200">
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-violet-500/20 border border-violet-400/40 text-[10px] font-semibold text-violet-200">
                         <BedDouble className="w-2.5 h-2.5" /> Hostel
                       </span>
                     )}
                     {transportEnabled && r.payload?.transportRequired && (
-                      <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-sky-500/20 border border-sky-400/35 text-[10px] text-sky-200">
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-sky-500/20 border border-sky-400/40 text-[10px] font-semibold text-sky-200">
                         <Bus className="w-2.5 h-2.5" /> Bus
                       </span>
                     )}
                   </div>
-                </div>
-              ),
-            },
-            {
-              key: 'guardian',
-              header: 'Guardian',
-              render: (r) => (
-                <div>
-                  <span>{r.payload?.guardianName || '—'}</span>
-                  <p className="text-[11px] text-slate-400">{r.payload?.guardianPhone || r.payload?.guardianEmail || '—'}</p>
                 </div>
               ),
             },
@@ -1006,58 +817,54 @@ export function StudentsView({
             {
               key: 'actions',
               header: 'Actions',
-              render: (r) => (
-                <div className="flex flex-wrap gap-1.5 justify-end md:justify-start">
-                  <button
-                    type="button"
-                    onClick={() => setProfileStudent(r)}
-                    className="p-1.5 rounded-lg border border-[#2a528a] text-cyan-300 hover:bg-[#122b57]"
-                    title="View full profile"
-                  >
-                    <Eye className="w-3.5 h-3.5" />
-                  </button>
-                  {canEditStudent && r.status !== 'TRANSFERRED' && (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => openEdit(r)}
-                        className="p-1.5 rounded-lg border border-[#2a528a] text-sky-300 hover:bg-[#122b57]"
-                        title="Edit student"
-                      >
-                        <Edit3 className="w-3.5 h-3.5" />
-                      </button>
-                      {r.status !== 'ALUMNI' && (
-                        <button
-                          type="button"
-                          onClick={() => openPromotionWizard(r)}
-                          className="p-1.5 rounded-lg border border-[#2a528a] text-emerald-300 hover:bg-[#122b57]"
-                          title="Session Promotion / Retention"
-                        >
-                          <ArrowUpCircle className="w-3.5 h-3.5" />
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => openTcModal(r)}
-                        className="p-1.5 rounded-lg border border-[#2a528a] text-amber-300 hover:bg-[#122b57]"
-                        title="Issue Transfer Certificate (TC)"
-                      >
-                        <ArrowRightLeft className="w-3.5 h-3.5" />
-                      </button>
-                    </>
-                  )}
-                  {(canDeleteStudent || canEditStudent) && (
-                    <button
-                      type="button"
-                      onClick={() => setConfirmAction({ student: r, type: 'archive' })}
-                      className="p-1.5 rounded-lg border border-rose-500/40 text-rose-300 hover:bg-rose-500/20"
-                      title="Archive student"
-                    >
-                      <Archive className="w-3.5 h-3.5" />
-                    </button>
-                  )}
-                </div>
-              ),
+              render: (r) => {
+                const atts: AttachmentItem[] = Array.isArray(r.payload?.attachments) ? r.payload.attachments : [];
+                return (
+                  <div className="flex justify-end md:justify-start">
+                    <KebabActionMenu
+                      label={`Actions for ${r.payload?.name || 'student'}`}
+                      items={[
+                        { label: 'View Details', onClick: () => setProfileStudent(r) },
+                        ...(canEditStudent && r.status !== 'TRANSFERRED'
+                          ? [{ label: 'Edit Student', onClick: () => openEdit(r) }]
+                          : []),
+                        ...(atts.length > 0
+                          ? [
+                              {
+                                label: `Uploaded Documents (${atts.length})`,
+                                onClick: () => setGalleryTarget({ title: `${r.payload?.name} — Documents`, items: atts }),
+                              },
+                            ]
+                          : []),
+                        ...(canEditStudent && onOpenPromotion && r.status !== 'TRANSFERRED' && r.status !== 'ALUMNI'
+                          ? [{ label: 'Promote Session', onClick: () => onOpenPromotion() }]
+                          : []),
+                        ...(canEditStudent && r.status !== 'TRANSFERRED'
+                          ? [
+                              {
+                                label: 'Issue TC',
+                                onClick: () => (onOpenTcPage ? onOpenTcPage(r) : openTcModal(r)),
+                              },
+                            ]
+                          : []),
+                        ...(canDeleteStudent || canEditStudent
+                          ? [
+                              {
+                                label: 'Archive Student',
+                                onClick: () => setConfirmAction({ student: r, type: 'archive' }),
+                              },
+                              {
+                                label: 'Delete Permanently',
+                                danger: true,
+                                onClick: () => setConfirmAction({ student: r, type: 'delete' }),
+                              },
+                            ]
+                          : []),
+                      ]}
+                    />
+                  </div>
+                );
+              },
             },
           ]}
         />
@@ -1160,8 +967,13 @@ export function StudentsView({
                 </div>
               )}
 
-              <div className="rounded-xl border border-[#1f3e70] bg-[#081530] p-4 text-xs space-y-1.5">
-                <p><b className="text-slate-400">Guardian:</b> {profileStudent.payload?.guardianName || '—'} ({profileStudent.payload?.guardianPhone || '—'})</p>
+              <div className="rounded-xl border border-[#1f3e70] bg-[#081530] p-4 text-xs grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                <p><b className="text-slate-400">Admission ID:</b> <span className="font-mono">{profileStudent.payload?.admissionNo || 'Auto-assigned'}</span></p>
+                <p><b className="text-slate-400">Roll No:</b> {profileStudent.payload?.rollNo || '—'}</p>
+                <p><b className="text-slate-400">Date of Birth:</b> {formatDateIN(profileStudent.payload?.dob)}</p>
+                <p><b className="text-slate-400">Gender / Blood:</b> {profileStudent.payload?.gender || '—'}{profileStudent.payload?.bloodGroup ? ` · ${profileStudent.payload.bloodGroup}` : ''}</p>
+                <p><b className="text-slate-400">Father / Guardian:</b> {profileStudent.payload?.guardianName || '—'} ({profileStudent.payload?.guardianPhone || '—'})</p>
+                <p><b className="text-slate-400">Mother Name:</b> {profileStudent.payload?.motherName || '—'}</p>
                 <p><b className="text-slate-400">Guardian Email:</b> {profileStudent.payload?.guardianEmail || '—'}</p>
                 <p><b className="text-slate-400">Address:</b> {profileStudent.payload?.address || '—'}</p>
               </div>
@@ -1192,7 +1004,7 @@ export function StudentsView({
                 <div className="rounded-xl border border-amber-500/40 bg-amber-950/35 p-3.5 text-xs flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <p className="font-bold text-amber-200">Transfer Certificate Issued · {p.tcNumber}</p>
-                    <p className="text-slate-300">Date: {p.tcIssueDate} · Reason: {p.tcReason}</p>
+                    <p className="text-slate-300">Date: {formatDateIN(p.tcIssueDate)} · Reason: {p.tcReason}</p>
                   </div>
                   <button
                     type="button"
@@ -1226,16 +1038,24 @@ export function StudentsView({
                       onClick={() => setGalleryTarget({ title: `${profileStudent.payload?.name} — Uploaded Files`, items: profileStudent.payload.attachments })}
                       className="erp-btn-secondary text-xs"
                     >
-                      <Eye className="w-3.5 h-3.5" /> View Photos &amp; Docs ({profileStudent.payload.attachments.length})
+                      <FileText className="w-3.5 h-3.5" /> View Photos &amp; Docs ({profileStudent.payload.attachments.length})
                     </button>
                   )}
                   {canEditStudent && profileStudent.status !== 'TRANSFERRED' && (
                     <button
                       type="button"
-                      onClick={() => openTcModal(profileStudent)}
-                      className="erp-btn-secondary text-xs !border-amber-500/40 !text-amber-200"
+                      onClick={() => {
+                        if (onOpenTcPage) {
+                          const target = profileStudent;
+                          setProfileStudent(null);
+                          onOpenTcPage(target);
+                        } else {
+                          openTcModal(profileStudent);
+                        }
+                      }}
+                      className="erp-btn-secondary text-xs font-semibold"
                     >
-                      <ArrowRightLeft className="w-3.5 h-3.5" /> Issue TC
+                      <ArrowRightLeft className="w-3.5 h-3.5 text-amber-500" /> Issue TC
                     </button>
                   )}
                 </div>
@@ -1258,217 +1078,6 @@ export function StudentsView({
         attachments={galleryTarget?.items || []}
         onClose={() => setGalleryTarget(null)}
       />
-
-      {/* Batch Session Promotion Wizard Modal */}
-      <Modal
-        open={promoWizardOpen}
-        title="Academic Session Promotion & Fee Carry-Forward"
-        subtitle="Promote PASS students to next class, retain FAIL students in same class, or graduate Alumni with automatic fee assignment"
-        onClose={() => setPromoWizardOpen(false)}
-        maxWidth="max-w-5xl"
-      >
-        <form onSubmit={submitBatchPromotion} className="space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 rounded-xl border border-[#24497d] bg-[#081530]/75 p-3.5">
-            <label className="text-xs text-slate-300 space-y-1">
-              <span>Current Session *</span>
-              <input
-                required
-                className="erp-input"
-                value={promoFromSession}
-                onChange={(e) => setPromoFromSession(e.target.value)}
-                placeholder="e.g. 2025-26"
-              />
-            </label>
-            <label className="text-xs text-slate-300 space-y-1">
-              <span>Next Target Session *</span>
-              <input
-                required
-                className="erp-input"
-                value={promoToSession}
-                onChange={(e) => setPromoToSession(e.target.value)}
-                placeholder="e.g. 2026-27"
-              />
-            </label>
-            <div className="text-xs text-slate-300 space-y-1">
-              <span>Filter Class</span>
-              <SearchableSelect
-                value={promoClassFilter}
-                placeholder="All Active Classes"
-                emptyOptionLabel="All Active Classes"
-                searchPlaceholder="Search class…"
-                options={visibleClasses.map((c) => ({
-                  value: c.id,
-                  label: `${c.payload?.name || ''} ${c.payload?.section || ''}`.trim(),
-                }))}
-                onChange={setPromoClassFilter}
-              />
-            </div>
-            <div className="flex flex-col justify-end gap-2">
-              <label className="flex items-center gap-2 text-xs text-emerald-200 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={promoAutoFees}
-                  onChange={(e) => setPromoAutoFees(e.target.checked)}
-                />
-                <span>Auto-assign Next Session Fees</span>
-              </label>
-              <button
-                type="button"
-                onClick={() => {
-                  setPromoDrafts((prev) => {
-                    const next = { ...prev };
-                    for (const s of students) {
-                      if (s.status === 'TRANSFERRED' || s.status === 'ARCHIVED' || s.status === 'ALUMNI') continue;
-                      if (promoClassFilter && s.payload?.classId !== promoClassFilter) continue;
-                      const sug = suggestNextClassOption(s);
-                      next[s.id] = {
-                        selected: true,
-                        outcome: sug.outcome,
-                        targetClassId: sug.targetValue,
-                        targetSection: sug.section,
-                        discount: prev[s.id]?.discount || '0',
-                        remarks: prev[s.id]?.remarks || '',
-                      };
-                    }
-                    return next;
-                  });
-                }}
-                className="erp-btn-secondary text-[11px] !py-1.5"
-              >
-                <Sparkles className="w-3.5 h-3.5 text-cyan-300" /> Auto-Suggest Next Class for All
-              </button>
-            </div>
-          </div>
-
-          <div className="max-h-[380px] overflow-y-auto space-y-2 pr-1">
-            {students
-              .filter((s) => {
-                const st = s.status || 'ACTIVE';
-                if (st === 'TRANSFERRED' || st === 'ARCHIVED' || st === 'ALUMNI') return false;
-                if (promoClassFilter && s.payload?.classId !== promoClassFilter) return false;
-                return true;
-              })
-              .map((s) => {
-                const draft = promoDrafts[s.id] || {
-                  selected: false,
-                  outcome: 'PASS' as const,
-                  targetClassId: '',
-                  targetSection: s.payload?.section || 'A',
-                  discount: '0',
-                  remarks: '',
-                };
-                const setRow = (patch: Partial<typeof draft>) =>
-                  setPromoDrafts((prev) => ({ ...prev, [s.id]: { ...draft, ...patch } }));
-                return (
-                  <div
-                    key={s.id}
-                    className={`rounded-xl border p-3 grid grid-cols-1 lg:grid-cols-12 gap-2.5 items-center ${
-                      draft.selected
-                        ? 'border-cyan-400/55 bg-[#0b1f48]/80'
-                        : 'border-[#1d396a] bg-[#07132b]/70 opacity-75'
-                    }`}
-                  >
-                    <div className="lg:col-span-3 flex items-center gap-2.5 min-w-0">
-                      <input
-                        type="checkbox"
-                        checked={draft.selected}
-                        onChange={(e) => setRow({ selected: e.target.checked })}
-                      />
-                      <div className="min-w-0">
-                        <p className="text-xs font-bold text-white truncate">{s.payload?.name}</p>
-                        <p className="text-[11px] text-slate-400 truncate">
-                          {s.payload?.className || 'Unassigned'} · {s.payload?.admissionNo}
-                        </p>
-                      </div>
-                    </div>
-
-                    <div className="lg:col-span-2">
-                      <select
-                        className="erp-input text-xs !py-1.5"
-                        value={draft.outcome}
-                        disabled={!draft.selected}
-                        onChange={(e) => {
-                          const nextOut = e.target.value as 'PASS' | 'FAIL' | 'GRADUATE';
-                          const sug = nextOut === 'PASS' && !draft.targetClassId ? suggestNextClassOption(s) : null;
-                          setRow({
-                            outcome: nextOut,
-                            targetClassId: sug?.targetValue || draft.targetClassId,
-                          });
-                        }}
-                      >
-                        <option value="PASS">PASS → Next Class</option>
-                        <option value="FAIL">FAIL → Retain Class</option>
-                        <option value="GRADUATE">GRADUATE → Alumni</option>
-                      </select>
-                    </div>
-
-                    <div className="lg:col-span-4">
-                      {draft.outcome === 'PASS' ? (
-                        <SearchableSelect
-                          value={draft.targetClassId}
-                          disabled={!draft.selected}
-                          placeholder="Target Class *"
-                          searchPlaceholder="Search next class…"
-                          options={mergedPromoTargets.map((opt) => ({
-                            value: opt.value,
-                            label: opt.gradeName,
-                            subLabel: opt.existingClassId ? 'Configured' : 'Will Auto-Create',
-                          }))}
-                          onChange={(val) => setRow({ targetClassId: val })}
-                        />
-                      ) : (
-                        <div className="text-xs px-3 py-1.5 rounded-xl border border-[#24497d] bg-[#061024] text-slate-300">
-                          {draft.outcome === 'FAIL'
-                            ? `Retained in ${s.payload?.className || 'Current Class'}`
-                            : 'Moved to Graduated Alumni'}
-                        </div>
-                      )}
-                    </div>
-
-                    <div className="lg:col-span-1">
-                      <input
-                        className="erp-input text-xs !py-1.5"
-                        placeholder="Sec"
-                        disabled={!draft.selected || draft.outcome === 'GRADUATE'}
-                        value={draft.targetSection}
-                        onChange={(e) => setRow({ targetSection: e.target.value })}
-                        title="Target Section"
-                      />
-                    </div>
-
-                    <div className="lg:col-span-2">
-                      <input
-                        type="number"
-                        min={0}
-                        className="erp-input text-xs !py-1.5"
-                        placeholder="Concession ₹"
-                        disabled={!draft.selected || !promoAutoFees || draft.outcome === 'GRADUATE'}
-                        value={draft.discount}
-                        onChange={(e) => setRow({ discount: e.target.value })}
-                        title="Fee Discount ₹"
-                      />
-                    </div>
-                  </div>
-                );
-              })}
-          </div>
-
-          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#1e3d70]">
-            <span className="text-xs text-slate-400">
-              {Object.values(promoDrafts).filter((d) => d.selected).length} student(s) selected for session {promoToSession}
-            </span>
-            <div className="flex gap-2">
-              <button type="button" onClick={() => setPromoWizardOpen(false)} className="erp-btn-secondary">
-                Cancel
-              </button>
-              <button type="submit" disabled={busy} className="erp-btn-primary">
-                <ArrowUpCircle className="w-4 h-4" />
-                {busy ? 'Processing…' : 'Execute Session Promotion'}
-              </button>
-            </div>
-          </div>
-        </form>
-      </Modal>
 
       {/* Issue Real-World Transfer Certificate (TC) Modal */}
       <Modal
@@ -1510,12 +1119,10 @@ export function StudentsView({
                 </label>
                 <label className="text-xs text-slate-300 space-y-1">
                   <span>Issue Date *</span>
-                  <input
-                    type="date"
+                  <IndianDateInput
                     required
-                    className="erp-input"
                     value={tcForm.issueDate}
-                    onChange={(e) => setTcForm({ ...tcForm, issueDate: e.target.value })}
+                    onChange={(val) => setTcForm({ ...tcForm, issueDate: val })}
                   />
                 </label>
               </div>
@@ -1611,7 +1218,7 @@ export function StudentsView({
                 </div>
               ),
             },
-            { key: 'date', header: 'Issue Date', render: (r) => r.payload?.issueDate || tsToIso(r.createdAt).slice(0, 10) },
+            { key: 'date', header: 'Issue Date', render: (r) => formatDateIN(r.payload?.issueDate || tsToIso(r.createdAt).slice(0, 10)) },
             { key: 'reason', header: 'Reason', render: (r) => r.payload?.reason || '—' },
             {
               key: 'dues',
@@ -1625,15 +1232,14 @@ export function StudentsView({
             },
             {
               key: 'print',
-              header: '',
+              header: 'Actions',
               render: (r) => (
-                <button
-                  type="button"
-                  onClick={() => setPreviewTc(r.payload || r)}
-                  className="erp-btn-secondary text-[11px] !py-1 !px-2"
-                >
-                  <Printer className="w-3.5 h-3.5" /> Print
-                </button>
+                <KebabActionMenu
+                  label={`Actions for ${r.payload?.tcNumber || 'TC'}`}
+                  items={[
+                    { label: 'Preview & Print TC', onClick: () => setPreviewTc(r.payload || r) },
+                  ]}
+                />
               ),
             },
           ]}
@@ -1660,7 +1266,7 @@ export function StudentsView({
               </div>
               <div className="flex flex-wrap justify-between text-xs font-semibold text-slate-700">
                 <span>TC No: <b className="font-mono text-slate-900">{previewTc.tcNumber}</b></span>
-                <span>Issue Date: <b>{previewTc.issueDate}</b></span>
+                <span>Issue Date: <b>{formatDateIN(previewTc.issueDate)}</b></span>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs border border-slate-200 rounded-xl p-4 bg-slate-50">
                 <p><span className="text-slate-500">Student Name:</span> <b className="text-slate-900">{previewTc.studentName}</b></p>
@@ -1729,34 +1335,26 @@ export function AdmissionsView({
   const [admissions, setAdmissions] = useState<Array<SchoolEntityDoc<any>>>([]);
   const [classes, setClasses] = useState<Array<SchoolEntityDoc<any>>>([]);
   const [customFields, setCustomFields] = useState<Array<SchoolEntityDoc<any>>>([]);
-  const [open, setOpen] = useState(false);
+  const [feeStructures, setFeeStructures] = useState<Array<SchoolEntityDoc<any>>>([]);
+  const [hostelRooms, setHostelRooms] = useState<Array<SchoolEntityDoc<any>>>([]);
+  const [hostelAllocations, setHostelAllocations] = useState<Array<SchoolEntityDoc<any>>>([]);
+  const [transportRoutes, setTransportRoutes] = useState<Array<SchoolEntityDoc<any>>>([]);
+  const [buses, setBuses] = useState<Array<SchoolEntityDoc<any>>>([]);
+  const [transportAssignments, setTransportAssignments] = useState<Array<SchoolEntityDoc<any>>>([]);
+
+  const [formOpen, setFormOpen] = useState(false);
+  const [editingAdmission, setEditingAdmission] = useState<SchoolEntityDoc<any> | null>(null);
+  const [viewAdmission, setViewAdmission] = useState<SchoolEntityDoc<any> | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<SchoolEntityDoc<any> | null>(null);
   const [admStatusFilter, setAdmStatusFilter] = useState('');
   const [admClassFilter, setAdmClassFilter] = useState('');
   const [admFacilityFilter, setAdmFacilityFilter] = useState<'' | 'HOSTEL' | 'TRANSPORT'>('');
   const [galleryTarget, setGalleryTarget] = useState<{ title: string; items: AttachmentItem[] } | null>(null);
   const [busy, setBusy] = useState(false);
-  const [form, setForm] = useState({
-    applicantName: '',
-    classId: '',
-    section: '',
-    streamKey: '',
-    hostelRequired: false,
-    transportRequired: false,
-    gender: 'Male',
-    dob: '',
-    guardianName: '',
-    guardianPhone: '',
-    guardianEmail: '',
-    previousSchool: '',
-    attachments: [] as AttachmentItem[],
-    custom: {} as Record<string, any>,
-  });
 
   const { isModuleEnabled, isSubcollectionEnabled, enabledModules } = useSchoolModules();
   const hostelEnabled = isModuleEnabled('hostel');
   const transportEnabled = isModuleEnabled('transport');
-
-  const mergedAdmissionClasses = useMemo(() => buildMergedClassOptions(classes), [classes]);
 
   const admClassOptions = useMemo(() => {
     const names = Array.from(
@@ -1783,14 +1381,26 @@ export function AdmissionsView({
 
   async function load() {
     try {
-      const [adm, cls, cf] = await Promise.all([
+      const [adm, cls, cf, fs, hRm, hAl, tRt, tBus, tAsg] = await Promise.all([
         listSchoolSubcollection(session.schoolId, 'admissions', authUser),
         isSubcollectionEnabled('classes') ? listSchoolSubcollection(session.schoolId, 'classes', authUser).catch(() => []) : Promise.resolve([]),
         isSubcollectionEnabled('custom_fields') ? listSchoolSubcollection(session.schoolId, 'custom_fields', authUser).catch(() => []) : Promise.resolve([]),
+        isModuleEnabled('fees') ? listSchoolSubcollection(session.schoolId, 'fee_structures', authUser).catch(() => []) : Promise.resolve([]),
+        hostelEnabled ? listSchoolSubcollection(session.schoolId, 'hostel_rooms', authUser).catch(() => []) : Promise.resolve([]),
+        hostelEnabled ? listSchoolSubcollection(session.schoolId, 'hostel_allocations', authUser).catch(() => []) : Promise.resolve([]),
+        transportEnabled ? listSchoolSubcollection(session.schoolId, 'transport_routes', authUser).catch(() => []) : Promise.resolve([]),
+        transportEnabled ? listSchoolSubcollection(session.schoolId, 'buses', authUser).catch(() => []) : Promise.resolve([]),
+        transportEnabled ? listSchoolSubcollection(session.schoolId, 'transport_assignments', authUser).catch(() => []) : Promise.resolve([]),
       ]);
       setAdmissions(adm);
       setClasses(cls);
       setCustomFields(cf);
+      setFeeStructures(fs);
+      setHostelRooms(hRm);
+      setHostelAllocations(hAl);
+      setTransportRoutes(tRt);
+      setBuses(tBus);
+      setTransportAssignments(tAsg);
     } catch (err: any) {
       notify(err?.message || 'Unable to load admissions.', 'error');
     }
@@ -1800,54 +1410,106 @@ export function AdmissionsView({
     load();
   }, [session.schoolId, enabledModules.join(',')]);
 
-  async function submitApplication(e: React.FormEvent) {
-    e.preventDefault();
+  async function saveAdmissionOnboarding(data: StudentOnboardingSubmitData) {
+    if (!data.name.trim()) return;
     setBusy(true);
     try {
-      const opt = mergedAdmissionClasses.find((o) => o.value === form.classId);
-      const cls = classes.find((c) => c.id === form.classId);
-      const sec = (form.section || opt?.section || cls?.payload?.section || 'A').trim();
-      const baseName = opt?.gradeName || cls?.payload?.name || '';
-      const sOpt = opt?.requiresStream ? getStreamOption(form.streamKey) : undefined;
-      await createSchoolRecord({
-        schoolId: session.schoolId,
-        subcollection: 'admissions',
-        recordType: 'admission',
-        status: 'APPLIED',
-        payload: {
-          ...form,
-          hostelRequired: hostelEnabled && form.hostelRequired,
-          transportRequired: transportEnabled && form.transportRequired,
-          gradeKey: opt?.gradeKey || normalizeGradeKey(baseName),
-          baseClassName: baseName,
-          streamLabel: sOpt?.label || '',
-          subjects: sOpt?.defaultSubjects || [],
-          section: sec,
-          className: baseName ? `${baseName} ${sec}`.trim() : '',
-        },
-        authUser,
-        auditAction: 'ADMISSION_APPLIED',
-        actorName: session.name,
-      });
-      setOpen(false);
-      setForm({
-        applicantName: '',
-        classId: '',
-        section: '',
-        streamKey: '',
-        hostelRequired: false,
-        transportRequired: false,
-        gender: 'Male',
-        dob: '',
-        guardianName: '',
-        guardianPhone: '',
-        guardianEmail: '',
-        previousSchool: '',
-        attachments: [],
-        custom: {},
-      });
+      const opt = data.selectedClassOption;
+      const baseName = opt?.gradeName || data.classSelection.replace('catalog:', '') || '';
+      const gradeKey = opt?.gradeKey || normalizeGradeKey(baseName);
+      const effectiveSection = (data.section || opt?.section || 'A').trim();
+      const className = baseName ? `${baseName} ${effectiveSection}`.trim() : '';
+      const resolvedClassId = opt?.existingClassId || data.classSelection || '';
+      const sOpt = opt?.requiresStream ? getStreamOption(data.streamKey) : undefined;
+      const hostelRoom = data.hostelRequired ? hostelRooms.find((r) => r.id === data.hostelRoomId) : null;
+      const bus = data.transportRequired ? buses.find((b) => b.id === data.transportBusId) : null;
+      const route = data.transportRequired
+        ? transportRoutes.find((r) => r.id === (data.transportRouteId || bus?.payload?.routeId))
+        : null;
+
+      const totalGross =
+        data.admissionFee +
+        data.tuitionFee +
+        data.examLabFee +
+        (data.hostelRequired ? data.hostelFee : 0) +
+        (data.transportRequired ? data.transportFee : 0);
+      const netPayable = Math.max(0, totalGross - data.concession);
+
+      const payload = {
+        applicantName: data.name.trim(),
+        name: data.name.trim(),
+        admissionNo: data.admissionNo.trim(),
+        rollNo: data.rollNo.trim(),
+        admissionType: data.admissionType,
+        academicSession: data.academicSession,
+        previousSchool: data.previousSchool.trim(),
+        classId: resolvedClassId,
+        gradeKey,
+        baseClassName: baseName,
+        section: effectiveSection,
+        className,
+        streamKey: data.streamKey,
+        streamLabel: sOpt?.label || data.streamLabel,
+        subjects: data.subjects.length > 0 ? data.subjects : sOpt?.defaultSubjects || [],
+        gender: data.gender,
+        dob: data.dob,
+        bloodGroup: data.bloodGroup,
+        phone: data.phone.trim(),
+        address: data.address.trim(),
+        guardianName: data.guardianName.trim(),
+        motherName: data.motherName.trim(),
+        guardianPhone: data.guardianPhone.trim(),
+        emergencyPhone: data.emergencyPhone.trim(),
+        guardianEmail: data.guardianEmail.trim().toLowerCase(),
+        hostelRequired: hostelEnabled && data.hostelRequired,
+        hostelRoomId: hostelRoom?.id || data.hostelRoomId || '',
+        hostelRoomLabel: hostelRoom ? `${hostelRoom.payload?.buildingName || 'Block'} · Room ${hostelRoom.payload?.roomNo}` : '',
+        messIncluded: data.hostelRequired ? data.messIncluded : false,
+        hostelFee: data.hostelRequired ? data.hostelFee : 0,
+        transportRequired: transportEnabled && data.transportRequired,
+        transportBusId: bus?.id || data.transportBusId || '',
+        transportRouteId: route?.id || data.transportRouteId || '',
+        transportRouteLabel: route?.payload?.name || bus?.payload?.routeName || '',
+        pickupStop: data.transportRequired ? data.pickupStop : '',
+        transportFee: data.transportRequired ? data.transportFee : 0,
+        admissionFee: data.admissionFee,
+        tuitionFee: data.tuitionFee,
+        examLabFee: data.examLabFee,
+        concession: data.concession,
+        billingFrequency: data.billingFrequency,
+        totalOnboardingFee: netPayable,
+        attachments: data.attachments,
+        custom: data.custom,
+      };
+
+      if (editingAdmission) {
+        await updateSchoolRecord({
+          schoolId: session.schoolId,
+          subcollection: 'admissions',
+          docId: editingAdmission.id,
+          fullPayload: payload,
+          authUser,
+          auditAction: 'ADMISSION_UPDATED',
+          actorName: session.name,
+        });
+        notify('Admission application updated.');
+      } else {
+        await createSchoolRecord({
+          schoolId: session.schoolId,
+          subcollection: 'admissions',
+          recordType: 'admission',
+          status: 'APPLIED',
+          payload,
+          authUser,
+          auditAction: 'ADMISSION_APPLIED',
+          actorName: session.name,
+        });
+        notify('Admission application submitted.');
+      }
+
+      setFormOpen(false);
+      setEditingAdmission(null);
       await load();
-      notify('Admission application submitted.');
     } catch (err: any) {
       notify(err?.message || 'Unable to submit application.', 'error');
     } finally {
@@ -1868,10 +1530,11 @@ export function AdmissionsView({
         actorName: session.name,
       });
       if (nextStatus === 'ENROLLED') {
-        let resolvedClassId = String(adm.payload?.classId || '');
+        const p = adm.payload || {};
+        let resolvedClassId = String(p.classId || '');
         if (resolvedClassId.startsWith('catalog:') || !resolvedClassId) {
-          const baseName = adm.payload?.baseClassName || adm.payload?.className || '';
-          const gKey = adm.payload?.gradeKey || normalizeGradeKey(baseName);
+          const baseName = p.baseClassName || p.className || '';
+          const gKey = p.gradeKey || normalizeGradeKey(baseName);
           const matchCls = classes.find((c) => normalizeGradeKey(c.payload?.name || '') === gKey);
           if (matchCls) {
             resolvedClassId = matchCls.id;
@@ -1883,7 +1546,7 @@ export function AdmissionsView({
               recordType: 'class',
               payload: {
                 name: spec?.name || baseName,
-                section: adm.payload?.section || 'A',
+                section: p.section || 'A',
                 roomNo: spec?.defaultRoom || '',
                 capacity: 40,
               },
@@ -1896,36 +1559,83 @@ export function AdmissionsView({
           schoolId: session.schoolId,
           subcollection: 'students',
           recordType: 'student',
-          userEmail: adm.payload?.guardianEmail || null,
+          userEmail: p.guardianEmail || null,
           payload: {
-            name: adm.payload?.applicantName,
-            admissionNo: `ADM-${Date.now().toString().slice(-5)}`,
+            name: p.applicantName || p.name,
+            admissionNo: p.admissionNo || `ADM-${Date.now().toString().slice(-5)}`,
+            rollNo: p.rollNo || '',
+            admissionType: p.admissionType || 'NEW_ADMISSION',
+            academicSession: p.academicSession || '2026-27',
+            previousSchool: p.previousSchool || '',
             classId: resolvedClassId,
-            gradeKey: adm.payload?.gradeKey || '',
-            section: adm.payload?.section || 'A',
-            className: adm.payload?.className || '',
-            streamKey: adm.payload?.streamKey || '',
-            streamLabel: adm.payload?.streamLabel || '',
-            subjects: Array.isArray(adm.payload?.subjects) ? adm.payload.subjects : [],
-            hostelRequired: Boolean(adm.payload?.hostelRequired),
-            transportRequired: Boolean(adm.payload?.transportRequired),
-            gender: adm.payload?.gender || 'Male',
-            dob: adm.payload?.dob || '',
-            guardianName: adm.payload?.guardianName || '',
-            guardianPhone: adm.payload?.guardianPhone || '',
-            guardianEmail: adm.payload?.guardianEmail || '',
-            attachments: Array.isArray(adm.payload?.attachments) ? adm.payload.attachments : [],
-            custom: adm.payload?.custom || {},
+            gradeKey: p.gradeKey || '',
+            section: p.section || 'A',
+            className: p.className || '',
+            streamKey: p.streamKey || '',
+            streamLabel: p.streamLabel || '',
+            subjects: Array.isArray(p.subjects) ? p.subjects : [],
+            hostelRequired: Boolean(p.hostelRequired),
+            hostelRoomId: p.hostelRoomId || '',
+            hostelRoomLabel: p.hostelRoomLabel || '',
+            messIncluded: Boolean(p.messIncluded),
+            hostelFee: Number(p.hostelFee || 0),
+            transportRequired: Boolean(p.transportRequired),
+            transportBusId: p.transportBusId || '',
+            transportRouteId: p.transportRouteId || '',
+            transportRouteLabel: p.transportRouteLabel || '',
+            pickupStop: p.pickupStop || '',
+            transportFee: Number(p.transportFee || 0),
+            admissionFee: Number(p.admissionFee || 0),
+            tuitionFee: Number(p.tuitionFee || 0),
+            examLabFee: Number(p.examLabFee || 0),
+            concession: Number(p.concession || 0),
+            billingFrequency: p.billingFrequency || 'QUARTERLY',
+            totalOnboardingFee: Number(p.totalOnboardingFee || 0),
+            gender: p.gender || 'Male',
+            dob: p.dob || '',
+            bloodGroup: p.bloodGroup || '',
+            phone: p.phone || '',
+            address: p.address || '',
+            guardianName: p.guardianName || '',
+            motherName: p.motherName || '',
+            guardianPhone: p.guardianPhone || '',
+            emergencyPhone: p.emergencyPhone || '',
+            guardianEmail: p.guardianEmail || '',
+            attachments: Array.isArray(p.attachments) ? p.attachments : [],
+            custom: p.custom || {},
           },
           authUser,
           auditAction: 'STUDENT_ENROLLED_FROM_ADMISSION',
           actorName: session.name,
         });
       }
+      setViewAdmission(null);
       await load();
       notify(nextStatus === 'ENROLLED' ? 'Applicant enrolled as active student in class roster!' : `Application moved to ${nextStatus}.`);
     } catch (err: any) {
       notify(err?.message || 'Stage update failed.', 'error');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function confirmDeleteAdmission() {
+    if (!deleteTarget) return;
+    setBusy(true);
+    try {
+      await deleteSchoolRecord({
+        schoolId: session.schoolId,
+        subcollection: 'admissions',
+        docId: deleteTarget.id,
+        authUser,
+        actorName: session.name,
+      });
+      setDeleteTarget(null);
+      setViewAdmission(null);
+      await load();
+      notify('Admission application deleted.');
+    } catch (err: any) {
+      notify(err?.message || 'Unable to delete application.', 'error');
     } finally {
       setBusy(false);
     }
@@ -1936,6 +1646,7 @@ export function AdmissionsView({
       <DataTable
         data={filteredAdmissions}
         rowKey={(r) => r.id}
+        onRowClick={(r) => setViewAdmission(r)}
         searchPlaceholder="Search applicant or guardian…"
         filters={
           <>
@@ -1986,28 +1697,68 @@ export function AdmissionsView({
           </>
         }
         actions={
-          <button type="button" onClick={() => setOpen(true)} className="erp-btn-primary text-xs">
+          <button
+            type="button"
+            onClick={() => {
+              setEditingAdmission(null);
+              setFormOpen(true);
+            }}
+            className="erp-btn-primary text-xs"
+          >
             <UserPlus className="w-4 h-4" /> New Admission Application
           </button>
         }
         columns={[
-          { key: 'name', header: 'Applicant', render: (r) => <b>{r.payload?.applicantName}</b> },
           {
-            key: 'cls',
-            header: 'Target Class & Stream',
+            key: 'name',
+            header: 'Applicant',
+            sortValue: (r) => r.payload?.applicantName || '',
             render: (r) => (
               <div>
-                <span>{r.payload?.className || '—'}</span>
-                {r.payload?.streamLabel && (
-                  <p className="text-[11px] text-cyan-300">{r.payload.streamLabel}</p>
-                )}
+                <b className="text-white">{r.payload?.applicantName}</b>
+                <p className="text-[11px] text-slate-400">
+                  {r.payload?.gender || '—'} · DOB: {formatDateIN(r.payload?.dob)}
+                  {r.payload?.previousSchool ? ` · Prev: ${r.payload.previousSchool}` : ''}
+                </p>
+              </div>
+            ),
+          },
+          {
+            key: 'cls',
+            header: 'Class & Stream',
+            sortValue: (r) => r.payload?.className || '',
+            render: (r) => (
+              <div className="space-y-1">
+                <span className="font-semibold text-white">{r.payload?.className || '—'}</span>
+                <div className="flex flex-wrap gap-1">
+                  {r.payload?.streamLabel && (
+                    <span className="px-2 py-0.5 rounded-md bg-indigo-500/20 border border-indigo-400/40 text-[10px] font-semibold text-indigo-200">
+                      {r.payload.streamLabel}
+                    </span>
+                  )}
+                  {hostelEnabled && r.payload?.hostelRequired && (
+                    <span className="px-2 py-0.5 rounded-md bg-violet-500/20 border border-violet-400/40 text-[10px] font-semibold text-violet-200">
+                      Hostel
+                    </span>
+                  )}
+                  {transportEnabled && r.payload?.transportRequired && (
+                    <span className="px-2 py-0.5 rounded-md bg-sky-500/20 border border-sky-400/40 text-[10px] font-semibold text-sky-200">
+                      Bus
+                    </span>
+                  )}
+                </div>
               </div>
             ),
           },
           {
             key: 'guard',
             header: 'Guardian',
-            render: (r) => `${r.payload?.guardianName || '—'} · ${r.payload?.guardianPhone || ''}`,
+            render: (r) => (
+              <div>
+                <span>{r.payload?.guardianName || '—'}</span>
+                <p className="text-[11px] text-slate-400">{r.payload?.guardianPhone || r.payload?.guardianEmail || '—'}</p>
+              </div>
+            ),
           },
           {
             key: 'docs',
@@ -2017,8 +1768,12 @@ export function AdmissionsView({
               return atts.length > 0 ? (
                 <button
                   type="button"
-                  onClick={() => setGalleryTarget({ title: `${r.payload?.applicantName} — Files`, items: atts })}
-                  className="text-xs text-cyan-300 underline"
+                  data-no-row-click="true"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setGalleryTarget({ title: `${r.payload?.applicantName} — Files`, items: atts });
+                  }}
+                  className="text-xs text-cyan-300 underline font-medium"
                 >
                   {atts.length} file(s)
                 </button>
@@ -2030,147 +1785,178 @@ export function AdmissionsView({
           { key: 'status', header: 'Stage', render: (r) => <StatusBadge status={r.status || 'APPLIED'} /> },
           {
             key: 'actions',
-            header: 'Workflow',
-            render: (r) => (
-              <div className="flex flex-wrap gap-1.5">
-                {r.status === 'APPLIED' && (
-                  <button type="button" disabled={busy} onClick={() => updateStage(r, 'UNDER_REVIEW')} className="erp-btn-secondary text-[11px] !py-1 !px-2.5">
-                    Review
-                  </button>
-                )}
-                {(r.status === 'APPLIED' || r.status === 'UNDER_REVIEW') && (
-                  <>
-                    <button type="button" disabled={busy} onClick={() => updateStage(r, 'APPROVED')} className="erp-btn-primary text-[11px] !py-1 !px-2.5">
-                      Approve
-                    </button>
-                    <button type="button" disabled={busy} onClick={() => updateStage(r, 'REJECTED')} className="px-2.5 py-1 rounded-lg bg-rose-500/20 text-rose-300 text-[11px]">
-                      Reject
-                    </button>
-                  </>
-                )}
-                {r.status === 'APPROVED' && (
-                  <button type="button" disabled={busy} onClick={() => updateStage(r, 'ENROLLED')} className="erp-btn-primary text-[11px] !py-1 !px-2.5">
-                    <Check className="w-3 h-3" /> Enroll Student
-                  </button>
-                )}
-              </div>
-            ),
+            header: 'Actions',
+            render: (r) => {
+              const atts: AttachmentItem[] = Array.isArray(r.payload?.attachments) ? r.payload.attachments : [];
+              return (
+                <KebabActionMenu
+                  label={`Actions for ${r.payload?.applicantName || 'applicant'}`}
+                  items={[
+                    { label: 'View Application', onClick: () => setViewAdmission(r) },
+                    ...(r.status !== 'ENROLLED'
+                      ? [
+                          {
+                            label: 'Edit Application',
+                            onClick: () => {
+                              setEditingAdmission(r);
+                              setFormOpen(true);
+                            },
+                          },
+                        ]
+                      : []),
+                    ...(r.status === 'APPLIED'
+                      ? [{ label: 'Move to Under Review', onClick: () => updateStage(r, 'UNDER_REVIEW') }]
+                      : []),
+                    ...(r.status === 'APPLIED' || r.status === 'UNDER_REVIEW'
+                      ? [
+                          { label: 'Approve Application', onClick: () => updateStage(r, 'APPROVED') },
+                          { label: 'Reject Application', danger: true, onClick: () => updateStage(r, 'REJECTED') },
+                        ]
+                      : []),
+                    ...(r.status === 'APPROVED'
+                      ? [{ label: 'Enroll as Student', onClick: () => updateStage(r, 'ENROLLED') }]
+                      : []),
+                    ...(atts.length > 0
+                      ? [
+                          {
+                            label: `View Documents (${atts.length})`,
+                            onClick: () => setGalleryTarget({ title: `${r.payload?.applicantName} — Files`, items: atts }),
+                          },
+                        ]
+                      : []),
+                    {
+                      label: 'Delete Application',
+                      danger: true,
+                      onClick: () => setDeleteTarget(r),
+                    },
+                  ]}
+                />
+              );
+            },
           },
         ]}
       />
 
-      <Modal open={open} title="New Admission Application" onClose={() => setOpen(false)}>
-        <form onSubmit={submitApplication} className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-          <label className="text-xs text-slate-300 space-y-1">
-            <span>Applicant Name *</span>
-            <input className="erp-input" required value={form.applicantName} onChange={(e) => setForm({ ...form, applicantName: e.target.value })} />
-          </label>
-          <div className="text-xs text-slate-300 space-y-1">
-            <span>Class Applying For (Nursery – 12) *</span>
-            <SearchableSelect
-              required
-              value={form.classId}
-              placeholder="Select Class"
-              emptyOptionLabel="Select Class"
-              searchPlaceholder="Search class…"
-              options={mergedAdmissionClasses.map((opt) => ({ value: opt.value, label: opt.label }))}
-              onChange={(cid) => {
-                const opt = mergedAdmissionClasses.find((o) => o.value === cid);
-                setForm({
-                  ...form,
-                  classId: cid,
-                  section: opt?.section || form.section || 'A',
-                  streamKey: opt?.requiresStream ? form.streamKey || 'science_bio' : '',
-                });
-              }}
-            />
-          </div>
-          {(() => {
-            const selOpt = mergedAdmissionClasses.find((o) => o.value === form.classId);
-            if (!selOpt?.requiresStream && !isSeniorSecondaryClass(form.classId)) return null;
-            return (
-              <div className="text-xs text-slate-300 space-y-1 sm:col-span-2">
-                <span>Senior Secondary Stream (Class 11 / 12) *</span>
-                <SearchableSelect
-                  required
-                  value={form.streamKey}
-                  placeholder="Select Stream"
-                  emptyOptionLabel="Select Stream"
-                  searchPlaceholder="Search stream…"
-                  options={SENIOR_STREAMS.map((st) => ({
-                    value: st.key,
-                    label: st.label,
-                    subLabel: st.defaultSubjects.slice(0, 3).join(', '),
-                  }))}
-                  onChange={(val) => setForm({ ...form, streamKey: val })}
-                />
+      {/* Full Multi-Tab Admission Onboarding Modal */}
+      <StudentOnboardingModal
+        mode="admission"
+        open={formOpen}
+        editing={
+          editingAdmission
+            ? {
+                ...editingAdmission,
+                payload: {
+                  ...editingAdmission.payload,
+                  name: editingAdmission.payload?.applicantName || editingAdmission.payload?.name || '',
+                },
+              }
+            : null
+        }
+        classes={classes}
+        feeStructures={feeStructures}
+        hostelRooms={hostelRooms}
+        hostelAllocations={hostelAllocations}
+        transportRoutes={transportRoutes}
+        buses={buses}
+        transportAssignments={transportAssignments}
+        customFields={customFields}
+        busy={busy}
+        onClose={() => {
+          setFormOpen(false);
+          setEditingAdmission(null);
+        }}
+        onSubmit={saveAdmissionOnboarding}
+      />
+
+      {/* Full Admission Application Details Modal */}
+      <Modal
+        open={Boolean(viewAdmission)}
+        title={viewAdmission?.payload?.applicantName || 'Admission Application'}
+        subtitle={`${viewAdmission?.payload?.className || 'Class TBD'} · Stage: ${viewAdmission?.status || 'APPLIED'}`}
+        onClose={() => setViewAdmission(null)}
+        maxWidth="max-w-3xl"
+      >
+        {viewAdmission && (() => {
+          const p = viewAdmission.payload || {};
+          const atts: AttachmentItem[] = Array.isArray(p.attachments) ? p.attachments : [];
+          return (
+            <div className="space-y-4 text-xs">
+              <div className="rounded-xl border border-[#1f3e70] bg-[#081530] p-4 grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <p><b className="text-slate-400">Applicant Name:</b> <span className="text-white font-semibold">{p.applicantName}</span></p>
+                <p><b className="text-slate-400">Target Class:</b> {p.className || '—'}</p>
+                <p><b className="text-slate-400">Date of Birth:</b> {formatDateIN(p.dob)}</p>
+                <p><b className="text-slate-400">Gender / Blood:</b> {p.gender || '—'}{p.bloodGroup ? ` · ${p.bloodGroup}` : ''}</p>
+                <p><b className="text-slate-400">Father / Guardian:</b> {p.guardianName || '—'}</p>
+                <p><b className="text-slate-400">Mother Name:</b> {p.motherName || '—'}</p>
+                <p><b className="text-slate-400">Guardian Phone:</b> {p.guardianPhone || '—'}</p>
+                <p><b className="text-slate-400">Guardian Email:</b> {p.guardianEmail || '—'}</p>
+                <p><b className="text-slate-400">Previous School:</b> {p.previousSchool || '—'}</p>
+                <p><b className="text-slate-400">Session:</b> {p.academicSession || '—'}</p>
+                <p className="sm:col-span-2"><b className="text-slate-400">Address:</b> {p.address || '—'}</p>
               </div>
-            );
-          })()}
-          <label className="text-xs text-slate-300 space-y-1">
-            <span>Section</span>
-            <input className="erp-input" placeholder="e.g. A" value={form.section} onChange={(e) => setForm({ ...form, section: e.target.value })} />
-          </label>
-          <label className="text-xs text-slate-300 space-y-1">
-            <span>Gender</span>
-            <select className="erp-input" value={form.gender} onChange={(e) => setForm({ ...form, gender: e.target.value })}>
-              <option>Male</option>
-              <option>Female</option>
-              <option>Other</option>
-            </select>
-          </label>
-          <label className="text-xs text-slate-300 space-y-1">
-            <span>Date of Birth</span>
-            <input type="date" className="erp-input" value={form.dob} onChange={(e) => setForm({ ...form, dob: e.target.value })} />
-          </label>
-          <label className="text-xs text-slate-300 space-y-1">
-            <span>Previous School</span>
-            <input className="erp-input" value={form.previousSchool} onChange={(e) => setForm({ ...form, previousSchool: e.target.value })} />
-          </label>
-          <label className="text-xs text-slate-300 space-y-1">
-            <span>Guardian Name *</span>
-            <input className="erp-input" required value={form.guardianName} onChange={(e) => setForm({ ...form, guardianName: e.target.value })} />
-          </label>
-          <label className="text-xs text-slate-300 space-y-1">
-            <span>Guardian Phone *</span>
-            <input className="erp-input" required value={form.guardianPhone} onChange={(e) => setForm({ ...form, guardianPhone: e.target.value })} />
-          </label>
-          <label className="text-xs text-slate-300 space-y-1 sm:col-span-2">
-            <span>Guardian Email</span>
-            <input type="email" className="erp-input" value={form.guardianEmail} onChange={(e) => setForm({ ...form, guardianEmail: e.target.value })} />
-          </label>
-          {(hostelEnabled || transportEnabled) && (
-            <div className="sm:col-span-2 flex flex-wrap gap-4 text-xs text-slate-200">
-              {hostelEnabled && (
-                <label className="flex items-center gap-2 cursor-pointer">
-                  <input type="checkbox" checked={form.hostelRequired} onChange={(e) => setForm({ ...form, hostelRequired: e.target.checked })} />
-                  <span>Needs Hostel Facility</span>
-                </label>
+
+              {(p.hostelRequired || p.transportRequired || p.totalOnboardingFee > 0) && (
+                <div className="rounded-xl border border-[#1f3e70] bg-[#081530] p-4 grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {hostelEnabled && (
+                    <p><b className="text-slate-400">Hostel:</b> {p.hostelRequired ? `${p.hostelRoomLabel || 'Requested'} (${formatMoney(p.hostelFee || 0)}/mo)` : 'Not opted'}</p>
+                  )}
+                  {transportEnabled && (
+                    <p><b className="text-slate-400">Transport:</b> {p.transportRequired ? `${p.transportRouteLabel || 'Requested'} (${formatMoney(p.transportFee || 0)}/mo)` : 'Not opted'}</p>
+                  )}
+                  {p.totalOnboardingFee > 0 && (
+                    <p className="sm:col-span-2 font-semibold text-emerald-300 tabular-nums">
+                      Estimated Onboarding Fee Total: {formatMoney(p.totalOnboardingFee)}
+                    </p>
+                  )}
+                </div>
               )}
-              {transportEnabled && (
-                <label className="flex items-center gap-2 cursor-pointer">
-                  <input type="checkbox" checked={form.transportRequired} onChange={(e) => setForm({ ...form, transportRequired: e.target.checked })} />
-                  <span>Needs School Transport</span>
-                </label>
-              )}
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#1e3d70]">
+                <div className="flex flex-wrap gap-2">
+                  {atts.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setGalleryTarget({ title: `${p.applicantName} — Files`, items: atts })}
+                      className="erp-btn-secondary text-xs"
+                    >
+                      <FileText className="w-3.5 h-3.5" /> View Documents ({atts.length})
+                    </button>
+                  )}
+                  {viewAdmission.status !== 'ENROLLED' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setViewAdmission(null);
+                        setEditingAdmission(viewAdmission);
+                        setFormOpen(true);
+                      }}
+                      className="erp-btn-secondary text-xs"
+                    >
+                      Edit Application
+                    </button>
+                  )}
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {viewAdmission.status === 'APPLIED' && (
+                    <button type="button" disabled={busy} onClick={() => updateStage(viewAdmission, 'UNDER_REVIEW')} className="erp-btn-secondary text-xs">
+                      Move to Review
+                    </button>
+                  )}
+                  {(viewAdmission.status === 'APPLIED' || viewAdmission.status === 'UNDER_REVIEW') && (
+                    <button type="button" disabled={busy} onClick={() => updateStage(viewAdmission, 'APPROVED')} className="erp-btn-primary text-xs">
+                      Approve Application
+                    </button>
+                  )}
+                  {viewAdmission.status === 'APPROVED' && (
+                    <button type="button" disabled={busy} onClick={() => updateStage(viewAdmission, 'ENROLLED')} className="erp-btn-primary text-xs">
+                      Enroll as Student
+                    </button>
+                  )}
+                </div>
+              </div>
             </div>
-          )}
-          <MultiAttachmentInput
-            attachments={form.attachments}
-            onChange={(attachments) => setForm({ ...form, attachments })}
-            presetCategories={['Passport Photo', 'Birth Certificate', 'Transfer Certificate', 'Previous Marksheet', 'ID Proof']}
-            title="Applicant Photos & Documents"
-          />
-          <CustomFieldInputs fields={customFields} entityType="admission" values={form.custom} onChange={(custom) => setForm({ ...form, custom })} />
-          <div className="col-span-full flex justify-end gap-2 pt-3 border-t border-[#1e3d70]">
-            <button type="button" onClick={() => setOpen(false)} className="erp-btn-secondary">
-              Cancel
-            </button>
-            <button type="submit" disabled={busy} className="erp-btn-primary">
-              Submit Application
-            </button>
-          </div>
-        </form>
+          );
+        })()}
       </Modal>
 
       <AttachmentGalleryModal
@@ -2178,6 +1964,17 @@ export function AdmissionsView({
         title={galleryTarget?.title || 'Admission Documents'}
         attachments={galleryTarget?.items || []}
         onClose={() => setGalleryTarget(null)}
+      />
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        title="Delete Admission Application?"
+        message={`Permanently delete the application for "${deleteTarget?.payload?.applicantName || ''}"?`}
+        confirmLabel="Delete Application"
+        danger
+        busy={busy}
+        onConfirm={confirmDeleteAdmission}
+        onCancel={() => setDeleteTarget(null)}
       />
     </div>
   );
@@ -2530,32 +2327,28 @@ export function AcademicsView({
                   key: 'act',
                   header: 'Actions',
                   render: (r) => (
-                    <div className="flex gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setEditingClass(r);
-                          setClsForm({
-                            name: r.payload?.name || '',
-                            section: r.payload?.section || 'A',
-                            roomNo: r.payload?.roomNo || '',
-                            classTeacherId: r.payload?.classTeacherId || '',
-                          });
-                        }}
-                        className="p-1.5 rounded-lg border border-[#2a528a] text-sky-300 hover:bg-[#122b57]"
-                        title="Edit class"
-                      >
-                        <Edit3 className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setDeleteTarget({ subcollection: 'classes', doc: r, label: `Class ${r.payload?.name}` })}
-                        className="p-1.5 rounded-lg border border-rose-500/40 text-rose-300 hover:bg-rose-500/20"
-                        title="Delete class"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
+                    <KebabActionMenu
+                      label={`Actions for ${r.payload?.name || 'class'}`}
+                      items={[
+                        {
+                          label: 'Edit Class',
+                          onClick: () => {
+                            setEditingClass(r);
+                            setClsForm({
+                              name: r.payload?.name || '',
+                              section: r.payload?.section || 'A',
+                              roomNo: r.payload?.roomNo || '',
+                              classTeacherId: r.payload?.classTeacherId || '',
+                            });
+                          },
+                        },
+                        {
+                          label: 'Delete Class',
+                          danger: true,
+                          onClick: () => setDeleteTarget({ subcollection: 'classes', doc: r, label: `Class ${r.payload?.name}` }),
+                        },
+                      ]}
+                    />
                   ),
                 },
               ]}
@@ -2615,27 +2408,23 @@ export function AcademicsView({
                   key: 'act',
                   header: 'Actions',
                   render: (r) => (
-                    <div className="flex gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setEditingSubject(r);
-                          setSubForm({ name: r.payload?.name || '', code: r.payload?.code || '', classId: r.payload?.classId || '' });
-                        }}
-                        className="p-1.5 rounded-lg border border-[#2a528a] text-sky-300 hover:bg-[#122b57]"
-                        title="Edit subject"
-                      >
-                        <Edit3 className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setDeleteTarget({ subcollection: 'subjects', doc: r, label: `Subject ${r.payload?.name}` })}
-                        className="p-1.5 rounded-lg border border-rose-500/40 text-rose-300 hover:bg-rose-500/20"
-                        title="Delete subject"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
+                    <KebabActionMenu
+                      label={`Actions for ${r.payload?.name || 'subject'}`}
+                      items={[
+                        {
+                          label: 'Edit Subject',
+                          onClick: () => {
+                            setEditingSubject(r);
+                            setSubForm({ name: r.payload?.name || '', code: r.payload?.code || '', classId: r.payload?.classId || '' });
+                          },
+                        },
+                        {
+                          label: 'Delete Subject',
+                          danger: true,
+                          onClick: () => setDeleteTarget({ subcollection: 'subjects', doc: r, label: `Subject ${r.payload?.name}` }),
+                        },
+                      ]}
+                    />
                   ),
                 },
               ]}
@@ -2738,34 +2527,30 @@ export function AcademicsView({
                   key: 'act',
                   header: 'Actions',
                   render: (r) => (
-                    <div className="flex gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setEditingTimetable(r);
-                          setTtForm({
-                            classId: r.payload?.classId || '',
-                            subjectId: r.payload?.subjectId || '',
-                            teacherId: r.payload?.teacherId || '',
-                            dayOfWeek: r.payload?.dayOfWeek || 'Monday',
-                            startTime: r.payload?.startTime || '09:00',
-                            endTime: r.payload?.endTime || '09:45',
-                          });
-                        }}
-                        className="p-1.5 rounded-lg border border-[#2a528a] text-sky-300 hover:bg-[#122b57]"
-                        title="Edit slot"
-                      >
-                        <Edit3 className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setDeleteTarget({ subcollection: 'timetable', doc: r, label: 'Timetable slot' })}
-                        className="p-1.5 rounded-lg border border-rose-500/40 text-rose-300 hover:bg-rose-500/20"
-                        title="Delete slot"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
+                    <KebabActionMenu
+                      label={`Actions for timetable slot`}
+                      items={[
+                        {
+                          label: 'Edit Slot',
+                          onClick: () => {
+                            setEditingTimetable(r);
+                            setTtForm({
+                              classId: r.payload?.classId || '',
+                              subjectId: r.payload?.subjectId || '',
+                              teacherId: r.payload?.teacherId || '',
+                              dayOfWeek: r.payload?.dayOfWeek || 'Monday',
+                              startTime: r.payload?.startTime || '09:00',
+                              endTime: r.payload?.endTime || '09:45',
+                            });
+                          },
+                        },
+                        {
+                          label: 'Delete Slot',
+                          danger: true,
+                          onClick: () => setDeleteTarget({ subcollection: 'timetable', doc: r, label: 'Timetable slot' }),
+                        },
+                      ]}
+                    />
                   ),
                 },
               ]}

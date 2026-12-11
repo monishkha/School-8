@@ -12,6 +12,8 @@ import {
   CalendarDays,
   ChartNoAxesCombined,
   CheckCheck,
+  ChevronDown,
+  ChevronRight,
   ClipboardList,
   CreditCard,
   FileSpreadsheet,
@@ -66,6 +68,7 @@ import {
   PlatformAnnouncement,
   PlatformNotification,
   PortalSession,
+  SchoolEntityDoc,
   SchoolRecord,
   SupportTicket,
 } from '../lib/types';
@@ -80,7 +83,6 @@ import {
   SkeletonLoader,
   StatusBadge,
   UserProfileMenu,
-  WorkspaceTabs,
 } from '../components/UiPrimitives';
 import { usePlatformTheme } from '../lib/useTheme';
 import { SchoolDashboardView } from './school-admin/SchoolDashboardView';
@@ -90,6 +92,8 @@ import { EmployeeAttendancePage } from './school-admin/EmployeeAttendancePage';
 import { MonthlyAttendanceSummaryPage } from './school-admin/MonthlyAttendanceSummaryPage';
 import { MonthlyAttendanceDetailPage } from './school-admin/MonthlyAttendanceDetailPage';
 import { AdmissionsView, StudentsView } from './school-admin/AcademicsViews';
+import { StudentPromotionPage } from './school-admin/StudentPromotionPage';
+import { TransferCertificatePage } from './school-admin/TransferCertificatePage';
 import {
   DepartmentsView,
   LeaveHrView,
@@ -126,12 +130,14 @@ const NAV_ITEMS: NavItem[] = [
 
   { id: 'students', label: 'Students Directory', tabLabel: 'Students', group: 'CORE', moduleKey: 'students', icon: Users },
   { id: 'admissions', label: 'Admissions', tabLabel: 'Admissions', group: 'CORE', moduleKey: 'admissions', icon: UserPlus },
+  { id: 'student_promotion', label: 'Student Promotion', tabLabel: 'Student Promotion', group: 'CORE', moduleKey: 'students', icon: Layers },
+  { id: 'transfer_certificate', label: 'Transfer Certificates (TC)', tabLabel: 'Transfer Certificates', group: 'CORE', moduleKey: 'students', icon: FileText },
 
+  { id: 'attendance', label: 'Student Attendance', tabLabel: 'Student Attendance', group: 'CORE', moduleKey: 'attendance', icon: CalendarCheck },
   { id: 'attendance_calendar', label: 'Attendance Calendar', tabLabel: 'Calendar & Rules', group: 'CORE', moduleKey: 'attendance', icon: CalendarDays },
   { id: 'employee_attendance', label: 'Employee Attendance', tabLabel: 'Employee Attendance', group: 'CORE', moduleKey: 'attendance', icon: UserCheck },
   { id: 'monthly_attendance_summary', label: 'Monthly Attendance Summary', tabLabel: 'Monthly Summary', group: 'CORE', moduleKey: 'attendance', icon: ClipboardList },
   { id: 'monthly_attendance_detail', label: 'Employee Monthly Detail', tabLabel: 'Employee Detail', group: 'CORE', moduleKey: 'attendance', icon: CalendarDays },
-  { id: 'attendance', label: 'Student Attendance (Monitor)', tabLabel: 'Student Monitor', group: 'CORE', moduleKey: 'attendance', icon: CalendarCheck },
 
   { id: 'fees', label: 'Fees & Income Summary', tabLabel: 'Fees & Income', group: 'CORE', moduleKey: 'fees', icon: IndianRupee },
   { id: 'payroll', label: 'Payroll & Salaries', tabLabel: 'Payroll & Salaries', group: 'CORE', moduleKey: 'payroll', icon: Wallet },
@@ -168,13 +174,14 @@ interface NavHubDef {
 
 const NAV_HUBS: NavHubDef[] = [
   { id: 'overview', label: 'Overview', group: 'CORE', icon: Home, targetIds: ['overview'] },
-  { id: 'students_hub', label: 'Students & Admissions', group: 'CORE', icon: Users, targetIds: ['students', 'admissions'] },
+  { id: 'students_hub', label: 'Students & Admissions', group: 'CORE', icon: Users, targetIds: ['students', 'admissions', 'student_promotion', 'transfer_certificate'] },
+  { id: 'student_attendance_hub', label: 'Student Attendance', group: 'CORE', icon: CalendarCheck, targetIds: ['attendance'] },
   {
     id: 'attendance_hub',
-    label: 'Attendance',
+    label: 'Employee Attendance',
     group: 'CORE',
-    icon: CalendarCheck,
-    targetIds: ['employee_attendance', 'attendance_calendar', 'monthly_attendance_summary', 'monthly_attendance_detail', 'attendance'],
+    icon: UserCheck,
+    targetIds: ['employee_attendance', 'attendance_calendar', 'monthly_attendance_summary', 'monthly_attendance_detail'],
   },
   { id: 'finance_hub', label: 'Finance & Payroll', group: 'CORE', icon: IndianRupee, targetIds: ['fees', 'payroll', 'expenses', 'reconciliation'] },
   { id: 'hr_hub', label: 'Teachers, Staff & HR', group: 'CORE', icon: UserCheck, targetIds: ['teachers', 'staff', 'leave_hr', 'roles', 'departments', 'org_chain'] },
@@ -187,6 +194,125 @@ const NAV_HUBS: NavHubDef[] = [
   },
   { id: 'ops_hub', label: 'Calendar & Vault', group: 'OPERATIONS & ADMIN', icon: CalendarDays, targetIds: ['calendar', 'documents'] },
   { id: 'admin_tools_hub', label: 'Reports & Tools', group: 'OPERATIONS & ADMIN', icon: ChartNoAxesCombined, targetIds: ['reports', 'excel_import', 'custom_fields'] },
+];
+
+interface DrawerSubItemDef {
+  key: string;
+  targetTab: string;
+  label: string;
+  icon: React.ComponentType<{ className?: string }>;
+  action?:
+    | 'student_active'
+    | 'student_promotion'
+    | 'student_alumni'
+    | 'student_archived'
+    | 'student_docs'
+    | 'student_reports'
+    | 'staff_all'
+    | 'staff_add'
+    | 'all_docs'
+    | 'all_reports';
+}
+
+interface DrawerSectionDef {
+  id: string;
+  title: string;
+  subtitle: string;
+  icon: React.ComponentType<{ className?: string }>;
+  tone: 'sky' | 'emerald' | 'indigo' | 'amber' | 'violet' | 'slate';
+  items: DrawerSubItemDef[];
+}
+
+const DRAWER_SECTIONS: DrawerSectionDef[] = [
+  {
+    id: 'student_management',
+    title: '1. Student Management',
+    subtitle: 'All student-related modules',
+    icon: GraduationCap,
+    tone: 'sky',
+    items: [
+      { key: 'admissions', targetTab: 'admissions', label: 'Admission Management', icon: UserPlus },
+      { key: 'students', targetTab: 'students', label: 'Student List', icon: Users, action: 'student_active' },
+      { key: 'student_promotion', targetTab: 'student_promotion', label: 'Student Promotion', icon: Layers },
+      { key: 'transfer_certificate', targetTab: 'transfer_certificate', label: 'Transfer Certificates (TC)', icon: FileText },
+      { key: 'attendance', targetTab: 'attendance', label: 'Student Attendance', icon: CalendarCheck },
+      { key: 'student_fees', targetTab: 'fees', label: 'Student Fees', icon: IndianRupee },
+      { key: 'student_docs', targetTab: 'documents', label: 'Student Documents', icon: FileText, action: 'student_docs' },
+      { key: 'student_reports', targetTab: 'reports', label: 'Student Reports', icon: ChartNoAxesCombined, action: 'student_reports' },
+      { key: 'students_alumni', targetTab: 'students', label: 'Alumni / Graduated', icon: GraduationCap, action: 'student_alumni' },
+      { key: 'students_archived', targetTab: 'students', label: 'Archived Students', icon: ClipboardList, action: 'student_archived' },
+    ],
+  },
+  {
+    id: 'staff_management',
+    title: '2. Staff & Teacher Management',
+    subtitle: 'All staff, teachers & HR modules',
+    icon: Users,
+    tone: 'emerald',
+    items: [
+      { key: 'staff_all', targetTab: 'staff', label: 'Employee / Staff List', icon: Users, action: 'staff_all' },
+      { key: 'staff_add', targetTab: 'staff', label: 'Add New Employee', icon: UserPlus, action: 'staff_add' },
+      { key: 'teachers', targetTab: 'teachers', label: 'Teachers Faculty', icon: GraduationCap },
+      { key: 'staff_employee_attendance', targetTab: 'employee_attendance', label: 'Staff / Employee Attendance', icon: UserCheck },
+      { key: 'departments', targetTab: 'departments', label: 'Department Management', icon: Building2 },
+      { key: 'org_chain', targetTab: 'org_chain', label: 'Organization Chain', icon: Network },
+      { key: 'roles', targetTab: 'roles', label: 'Roles & Permissions', icon: Shield },
+      { key: 'leave_hr', targetTab: 'leave_hr', label: 'Leave & HR Approvals', icon: Layers },
+    ],
+  },
+  {
+    id: 'attendance_payroll',
+    title: '3. Attendance & Payroll',
+    subtitle: 'Daily attendance, monthly & salaries',
+    icon: CalendarCheck,
+    tone: 'indigo',
+    items: [
+      { key: 'employee_attendance', targetTab: 'employee_attendance', label: 'Employee Attendance', icon: UserCheck },
+      { key: 'attendance_calendar', targetTab: 'attendance_calendar', label: 'Attendance Calendar', icon: CalendarDays },
+      { key: 'monthly_attendance_summary', targetTab: 'monthly_attendance_summary', label: 'Monthly Summary', icon: ClipboardList },
+      { key: 'monthly_attendance_detail', targetTab: 'monthly_attendance_detail', label: 'Employee Monthly Detail', icon: CalendarDays },
+      { key: 'payroll', targetTab: 'payroll', label: 'Payroll & Salaries', icon: Wallet },
+    ],
+  },
+  {
+    id: 'finance_approvals',
+    title: '4. Finance & Approvals',
+    subtitle: 'Fees, expenses & reconciliation',
+    icon: IndianRupee,
+    tone: 'amber',
+    items: [
+      { key: 'fees', targetTab: 'fees', label: 'Fees & Income Summary', icon: IndianRupee },
+      { key: 'expenses', targetTab: 'expenses', label: 'Fund & Expense Approvals', icon: Receipt },
+      { key: 'reconciliation', targetTab: 'reconciliation', label: 'Reconciliation', icon: Scale },
+    ],
+  },
+  {
+    id: 'campus_departments',
+    title: '5. Campus Departments',
+    subtitle: 'Transport, hostel, classes & stock',
+    icon: Building2,
+    tone: 'violet',
+    items: [
+      { key: 'dept_transport', targetTab: 'dept_transport', label: 'Transport Summary', icon: Bus },
+      { key: 'dept_hostel', targetTab: 'dept_hostel', label: 'Hostel & Mess Summary', icon: BedDouble },
+      { key: 'dept_academics', targetTab: 'dept_academics', label: 'Academics & Classes', icon: BookOpen },
+      { key: 'dept_inventory', targetTab: 'dept_inventory', label: 'Inventory & Maintenance', icon: Package },
+    ],
+  },
+  {
+    id: 'calendar_vault_tools',
+    title: '6. Calendar, Vault & Tools',
+    subtitle: 'Events, documents, imports & setup',
+    icon: ChartNoAxesCombined,
+    tone: 'slate',
+    items: [
+      { key: 'calendar', targetTab: 'calendar', label: 'School Calendar', icon: CalendarDays },
+      { key: 'documents', targetTab: 'documents', label: 'Document Center', icon: FileText, action: 'all_docs' },
+      { key: 'reports', targetTab: 'reports', label: 'Reports & Audit Logs', icon: ChartNoAxesCombined, action: 'all_reports' },
+      { key: 'excel_import', targetTab: 'excel_import', label: 'Excel Data Import', icon: FileSpreadsheet },
+      { key: 'custom_fields', targetTab: 'custom_fields', label: 'Custom Fields', icon: Sliders },
+    ],
+  },
 ];
 
 export function SchoolAdminPortal(props: {
@@ -274,6 +400,8 @@ function SchoolAdminPortalInner({
       if (item.id === 'org_chain') return isModuleEnabled('office') && hasAccess('departments', 'view');
       if (item.id === 'leave_hr') return isModuleEnabled('hr') && hasAccess('leave_hr', 'view');
       if (item.id === 'students') return isModuleEnabled('students') && hasAccess('students', 'view');
+      if (item.id === 'student_promotion') return isModuleEnabled('students') && hasAccess('students', 'edit');
+      if (item.id === 'transfer_certificate') return isModuleEnabled('students') && hasAccess('students', 'view');
       if (item.id === 'admissions') return isModuleEnabled('admissions') && hasAccess('admissions', 'view');
       if (
         item.id === 'attendance' ||
@@ -448,6 +576,18 @@ function SchoolAdminPortalInner({
   const [toast, setToast] = useState<{ msg: string; type: 'success' | 'error' } | null>(null);
   const [populatingSchoolData, setPopulatingSchoolData] = useState(false);
   const [openAddStaffTrigger, setOpenAddStaffTrigger] = useState(false);
+  const [activeNavKey, setActiveNavKey] = useState<string>('overview');
+  const [studentStatusFilter, setStudentStatusFilter] = useState<'ACTIVE' | 'ALL' | 'ARCHIVED' | 'TRANSFERRED' | 'ALUMNI'>('ACTIVE');
+  const [staffDirectoryScope, setStaffDirectoryScope] = useState<'all' | 'teachers' | 'non_teaching'>('all');
+  const [docCategoryFilter, setDocCategoryFilter] = useState<string>('');
+  const [reportEntityFilter, setReportEntityFilter] = useState<string>('');
+  const [tcPreselectedStudent, setTcPreselectedStudent] = useState<SchoolEntityDoc<any> | null>(null);
+  const [collapsedSections, setCollapsedSections] = useState<Record<string, boolean>>({
+    attendance_payroll: true,
+    finance_approvals: true,
+    campus_departments: true,
+    calendar_vault_tools: true,
+  });
 
   const currentSchool = useMemo(() => {
     const found = schools.find((s) => s.id === session.schoolId);
@@ -801,27 +941,132 @@ function SchoolAdminPortalInner({
       })
     : [];
 
-  const groups: Array<NavItem['group']> = ['CORE', 'OPERATIONS & ADMIN'];
+  const visibleDrawerSections = useMemo(() => {
+    const byId = new Map(visibleNav.map((n) => [n.id, n]));
+    return DRAWER_SECTIONS.map((sec) => ({
+      ...sec,
+      items: sec.items
+        .filter((item) => byId.has(item.targetTab))
+        .map((item) => {
+          if (item.targetTab.startsWith('dept_') || item.key === 'expenses' || item.key === 'payroll') {
+            const navMeta = byId.get(item.targetTab);
+            return navMeta ? { ...item, label: navMeta.label } : item;
+          }
+          return item;
+        }),
+    })).filter((sec) => sec.items.length > 0);
+  }, [visibleNav]);
+
+  function handleSelectDrawerItem(item: DrawerSubItemDef) {
+    setActiveNavKey(item.key);
+    if (item.action === 'student_active') {
+      setStudentStatusFilter('ACTIVE');
+    } else if (item.action === 'student_alumni') {
+      setStudentStatusFilter('ALUMNI');
+    } else if (item.action === 'student_archived') {
+      setStudentStatusFilter('ARCHIVED');
+    } else if (item.action === 'student_docs') {
+      setDocCategoryFilter('student');
+    } else if (item.action === 'all_docs') {
+      setDocCategoryFilter('');
+    } else if (item.action === 'student_reports') {
+      setReportEntityFilter('student');
+    } else if (item.action === 'all_reports') {
+      setReportEntityFilter('');
+    } else if (item.action === 'staff_all') {
+      setStaffDirectoryScope('all');
+    } else if (item.action === 'staff_add') {
+      setStaffDirectoryScope('all');
+      setOpenAddStaffTrigger(true);
+    } else if (item.targetTab === 'staff') {
+      setStaffDirectoryScope('non_teaching');
+    }
+    setActiveTab(item.targetTab);
+    setDrawerOpen(false);
+  }
+
+  function navigateToTab(tabId: string, explicitKey?: string) {
+    setActiveTab(tabId);
+    setActiveNavKey(explicitKey || tabId);
+    if (tabId === 'students' && !explicitKey) setStudentStatusFilter('ACTIVE');
+    if (tabId === 'staff' && !explicitKey) setStaffDirectoryScope('all');
+    if (tabId === 'documents' && !explicitKey) setDocCategoryFilter('');
+    if (tabId === 'reports' && !explicitKey) setReportEntityFilter('');
+  }
+
+  function toggleSectionOpen(sectionId: string) {
+    setCollapsedSections((prev) => ({
+      ...prev,
+      [sectionId]: !prev[sectionId],
+    }));
+  }
+
+  const SECTION_CARD_TONES: Record<DrawerSectionDef['tone'], { light: string; dark: string; iconLight: string; iconDark: string }> = {
+    sky: {
+      light: 'bg-sky-50/85 border-sky-200/90',
+      dark: 'bg-[#091b3e]/80 border-[#1e437c]',
+      iconLight: 'text-sky-600',
+      iconDark: 'text-sky-300',
+    },
+    emerald: {
+      light: 'bg-emerald-50/80 border-emerald-200/90',
+      dark: 'bg-[#081f38]/80 border-[#184f60]',
+      iconLight: 'text-emerald-600',
+      iconDark: 'text-emerald-300',
+    },
+    indigo: {
+      light: 'bg-indigo-50/80 border-indigo-200/90',
+      dark: 'bg-[#0c1942]/80 border-[#283c82]',
+      iconLight: 'text-indigo-600',
+      iconDark: 'text-indigo-300',
+    },
+    amber: {
+      light: 'bg-amber-50/75 border-amber-200/90',
+      dark: 'bg-[#171c34]/80 border-[#4b3e24]',
+      iconLight: 'text-amber-600',
+      iconDark: 'text-amber-300',
+    },
+    violet: {
+      light: 'bg-violet-50/75 border-violet-200/90',
+      dark: 'bg-[#141740]/80 border-[#3b2f7a]',
+      iconLight: 'text-violet-600',
+      iconDark: 'text-violet-300',
+    },
+    slate: {
+      light: 'bg-slate-50/95 border-slate-200/95',
+      dark: 'bg-[#091838]/75 border-[#203f72]',
+      iconLight: 'text-slate-600',
+      iconDark: 'text-cyan-300',
+    },
+  };
 
   const renderSidebarContent = (collapsed = false) => (
     <div className="flex flex-col h-full">
       {/* Brand header */}
-      <div className={`px-3.5 py-4 border-b border-[#1c3869] flex items-center ${collapsed ? 'justify-center flex-col gap-2' : 'justify-between gap-2'}`}>
+      <div className={`px-3.5 py-3.5 border-b ${theme === 'light' ? 'border-slate-200' : 'border-[#1c3869]'} flex items-center ${collapsed ? 'justify-center flex-col gap-2' : 'justify-between gap-2'}`}>
         <div className={`flex items-center gap-2.5 min-w-0 ${collapsed ? 'justify-center' : ''}`}>
           <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-cyan-400 via-blue-500 to-violet-600 flex items-center justify-center shadow-[0_0_20px_rgba(34,211,238,0.45)] shrink-0">
             <GraduationCap className="w-5 h-5 text-white" />
           </div>
           {!collapsed && (
             <div className="min-w-0">
-              <p className="text-xs font-extrabold tracking-tight text-white truncate">{currentSchool?.name || session.schoolName}</p>
-              <p className="text-[10px] text-cyan-300 font-semibold truncate">{session.roleName} · {session.schoolCode}</p>
+              <p className={`text-xs font-extrabold tracking-tight truncate ${theme === 'light' ? 'text-slate-900' : 'text-white'}`}>
+                {currentSchool?.name || session.schoolName}
+              </p>
+              <p className={`text-[10px] font-semibold truncate ${theme === 'light' ? 'text-sky-700' : 'text-cyan-300'}`}>
+                {session.roleName} · {session.schoolCode}
+              </p>
             </div>
           )}
         </div>
         <button
           type="button"
           onClick={() => setSidebarCollapsed((c) => !c)}
-          className="hidden lg:flex p-1.5 rounded-lg border border-[#244880] bg-[#0a1a3d] text-slate-300 hover:text-cyan-300 hover:border-cyan-400/50 transition"
+          className={`hidden lg:flex p-1.5 rounded-lg border transition ${
+            theme === 'light'
+              ? 'border-slate-300 bg-slate-100 text-slate-700 hover:text-sky-700 hover:border-sky-400'
+              : 'border-[#244880] bg-[#0a1a3d] text-slate-300 hover:text-cyan-300 hover:border-cyan-400/50'
+          }`}
           title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
           aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
         >
@@ -830,71 +1075,136 @@ function SchoolAdminPortalInner({
         <button
           type="button"
           onClick={() => setDrawerOpen(false)}
-          className="lg:hidden p-1.5 rounded-lg text-slate-300 hover:text-white"
+          className={`lg:hidden p-1.5 rounded-lg ${theme === 'light' ? 'text-slate-600 hover:text-slate-900' : 'text-slate-300 hover:text-white'}`}
           aria-label="Close navigation"
         >
           <X className="w-5 h-5" />
         </button>
       </div>
 
-      {/* Nav Groups */}
-      <nav className="flex-1 overflow-y-auto px-2.5 py-3 space-y-4">
-        {groups.map((grp, gIdx) => {
-          const hubs = visibleHubs.filter((h) => h.group === grp);
-          if (!hubs.length) return null;
-          return (
-            <div key={grp} className={`space-y-1 ${gIdx > 0 ? 'pt-2 border-t border-[#173059]/80' : ''}`}>
-              {!collapsed && (
-                <p className="px-2.5 text-[10px] font-bold uppercase tracking-[0.14em] text-slate-400">{grp}</p>
-              )}
-              {hubs.map((hub) => {
-                const Icon = hub.icon;
-                const isActive = currentHub?.id === hub.id;
-                return (
-                  <button
-                    key={hub.id}
-                    type="button"
-                    title={collapsed ? hub.label : undefined}
-                    onClick={() => {
-                      if (!hub.targets.some((t) => t.id === activeTab)) {
-                        setActiveTab(hub.targets[0].id);
-                      }
-                      setDrawerOpen(false);
-                    }}
-                    className={`relative w-full flex items-center ${collapsed ? 'justify-center px-2' : 'justify-between gap-2 px-3'} py-2.5 rounded-xl text-xs font-semibold transition-colors text-left min-h-[40px] ${
-                      isActive ? 'text-white' : 'text-slate-300 hover:text-white hover:bg-[#102652]/80'
-                    }`}
-                  >
-                    {isActive && (
-                      <motion.span
-                        layoutId={collapsed ? undefined : 'schoolAdminNavActive'}
-                        transition={{ type: 'spring', stiffness: 380, damping: 32 }}
-                        className="absolute inset-0 rounded-xl bg-gradient-to-r from-[#0ea5e9] via-[#3b82f6] to-[#7c3aed] shadow-[0_6px_22px_rgba(59,130,246,0.45)]"
-                      />
-                    )}
-                    <span className="relative z-10 flex items-center gap-2.5 min-w-0">
-                      <Icon className={`w-4 h-4 shrink-0 ${isActive ? 'text-white' : 'text-cyan-400/80'}`} />
-                      {!collapsed && <span className="truncate">{hub.label}</span>}
-                    </span>
-                    {!collapsed && hub.targets.length > 1 && (
-                      <span
-                        className={`relative z-10 px-1.5 py-0.5 rounded-md text-[10px] font-bold tabular-nums shrink-0 ${
-                          isActive ? 'bg-white/20 text-white' : 'bg-[#0b1f48] text-slate-400'
-                        }`}
-                      >
-                        {hub.targets.length}
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-          );
-        })}
+      {/* Collapsible Categorized Drawer Navigation (Student & Staff Open by Default) */}
+      <nav className="flex-1 overflow-y-auto px-2.5 py-3 space-y-2.5">
+        {/* Pinned Executive Dashboard */}
+        <button
+          type="button"
+          title={collapsed ? 'Executive Dashboard' : undefined}
+          onClick={() => {
+            setActiveNavKey('overview');
+            setActiveTab('overview');
+            setDrawerOpen(false);
+          }}
+          className={`w-full flex items-center ${collapsed ? 'justify-center px-2' : 'gap-2.5 px-3'} py-2.5 rounded-xl text-xs font-bold transition min-h-[40px] cursor-pointer ${
+            activeTab === 'overview'
+              ? 'bg-gradient-to-r from-[#0ea5e9] via-[#2563eb] to-[#4f46e5] text-white shadow-[0_6px_18px_rgba(37,99,235,0.3)]'
+              : theme === 'light'
+                ? 'bg-white border border-slate-200 text-slate-800 hover:bg-sky-50 hover:border-sky-300'
+                : 'bg-[#091838]/80 border border-[#1f3e73] text-slate-200 hover:bg-[#102652]'
+          }`}
+        >
+          <Home className={`w-4 h-4 shrink-0 ${activeTab === 'overview' ? 'text-white' : theme === 'light' ? 'text-sky-600' : 'text-cyan-400'}`} />
+          {!collapsed && <span className="truncate">Executive Dashboard</span>}
+        </button>
+
+        {collapsed ? (
+          <div className="space-y-1.5 pt-1">
+            {visibleDrawerSections.map((sec) => {
+              const SecIcon = sec.icon;
+              const isGroupActive = sec.items.some((it) => it.targetTab === activeTab);
+              return (
+                <button
+                  key={sec.id}
+                  type="button"
+                  title={sec.title}
+                  onClick={() => handleSelectDrawerItem(sec.items[0])}
+                  className={`w-full flex items-center justify-center p-2.5 rounded-xl transition cursor-pointer ${
+                    isGroupActive
+                      ? 'bg-gradient-to-r from-[#0ea5e9] via-[#2563eb] to-[#4f46e5] text-white shadow-md'
+                      : theme === 'light'
+                        ? 'text-slate-600 hover:bg-slate-100'
+                        : 'text-slate-300 hover:bg-[#102652]'
+                  }`}
+                >
+                  <SecIcon className="w-4 h-4 shrink-0" />
+                </button>
+              );
+            })}
+          </div>
+        ) : (
+          visibleDrawerSections.map((sec) => {
+            const SecIcon = sec.icon;
+            const isOpen = !collapsedSections[sec.id];
+            const toneCfg = SECTION_CARD_TONES[sec.tone];
+            return (
+              <div
+                key={sec.id}
+                className={`rounded-2xl border transition-colors ${theme === 'light' ? toneCfg.light : toneCfg.dark}`}
+              >
+                <button
+                  type="button"
+                  aria-expanded={isOpen}
+                  onClick={() => toggleSectionOpen(sec.id)}
+                  className="w-full px-3 py-2.5 flex items-start justify-between gap-2 text-left cursor-pointer"
+                >
+                  <div className="flex items-start gap-2 min-w-0">
+                    <SecIcon className={`w-4 h-4 shrink-0 mt-0.5 ${theme === 'light' ? toneCfg.iconLight : toneCfg.iconDark}`} />
+                    <div className="min-w-0">
+                      <p className={`text-xs font-bold leading-snug ${theme === 'light' ? 'text-slate-900' : 'text-white'}`}>
+                        {sec.title}
+                      </p>
+                      <p className={`text-[10.5px] leading-tight mt-0.5 ${theme === 'light' ? 'text-slate-500' : 'text-slate-400'}`}>
+                        {sec.subtitle}
+                      </p>
+                    </div>
+                  </div>
+                  {isOpen ? (
+                    <ChevronDown className={`w-4 h-4 shrink-0 mt-0.5 ${theme === 'light' ? 'text-slate-500' : 'text-slate-400'}`} />
+                  ) : (
+                    <ChevronRight className={`w-4 h-4 shrink-0 mt-0.5 ${theme === 'light' ? 'text-slate-500' : 'text-slate-400'}`} />
+                  )}
+                </button>
+
+                {isOpen && (
+                  <div className="px-2 pb-2.5 pt-0.5 space-y-0.5">
+                    {sec.items.map((item) => {
+                      const ItemIcon = item.icon;
+                      const isItemActive =
+                        activeTab !== 'overview' &&
+                        (activeNavKey === item.key ||
+                          (!sec.items.some((s) => s.key === activeNavKey) &&
+                            visibleDrawerSections.every((other) => !other.items.some((s) => s.key === activeNavKey)) &&
+                            activeTab === item.targetTab));
+                      return (
+                        <button
+                          key={item.key}
+                          type="button"
+                          onClick={() => handleSelectDrawerItem(item)}
+                          className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs font-medium transition text-left min-h-[36px] cursor-pointer ${
+                            isItemActive
+                              ? 'bg-gradient-to-r from-[#0ea5e9] via-[#2563eb] to-[#4f46e5] text-white font-semibold shadow-[0_4px_14px_rgba(37,99,235,0.28)]'
+                              : theme === 'light'
+                                ? 'text-slate-700 hover:bg-white/90 hover:text-slate-950'
+                                : 'text-slate-300 hover:bg-[#102652]/85 hover:text-white'
+                          }`}
+                        >
+                          <ItemIcon
+                            className={`w-3.5 h-3.5 shrink-0 ${
+                              isItemActive ? 'text-white' : theme === 'light' ? 'text-slate-500' : 'text-slate-400'
+                            }`}
+                          />
+                          <span className="truncate">{item.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            );
+          })
+        )}
       </nav>
 
       {/* Footer Info */}
-      <div className="p-2.5 border-t border-[#1c3869] space-y-2">
+      <div className={`p-2.5 border-t ${theme === 'light' ? 'border-slate-200' : 'border-[#1c3869]'} space-y-2`}>
         {currentSchool && !collapsed && (
           <div className="rounded-xl bg-[#091838]/90 border border-[#22457a] p-2.5 text-[11px] flex items-center justify-between gap-2">
             <div>
@@ -959,14 +1269,14 @@ function SchoolAdminPortalInner({
       {/* Desktop Collapsible Sidebar */}
       <aside
         className={`hidden lg:flex shrink-0 flex-col border-r border-[#1a3464] bg-[#06112b]/90 backdrop-blur-xl sticky top-0 h-screen transition-[width] duration-200 ${
-          sidebarCollapsed ? 'w-[74px]' : 'w-64'
+          sidebarCollapsed ? 'w-[74px]' : 'w-72'
         }`}
       >
         {renderSidebarContent(sidebarCollapsed)}
       </aside>
 
       {/* Mobile Collapsible Drawer */}
-      <SideDrawer open={drawerOpen} onClose={() => setDrawerOpen(false)} title="School Admin Navigation">
+      <SideDrawer open={drawerOpen} onClose={() => setDrawerOpen(false)} title="School Admin Navigation" widthClass="w-80 max-w-[88vw]">
         {renderSidebarContent(false)}
       </SideDrawer>
 
@@ -991,11 +1301,11 @@ function SchoolAdminPortalInner({
             <div className="hidden sm:block shrink-0 space-y-0.5">
               <Breadcrumbs
                 items={[
-                  { label: 'School Admin', onClick: () => setActiveTab('overview') },
+                  { label: 'School Admin', onClick: () => navigateToTab('overview') },
                   ...(currentHub
                     ? currentHub.targets.length > 1 && activeNavMeta
                       ? [
-                          { label: currentHub.label, onClick: () => setActiveTab(currentHub.targets[0].id) },
+                          { label: currentHub.label, onClick: () => navigateToTab(currentHub.targets[0].id) },
                           { label: activeNavMeta.tabLabel || activeNavMeta.label },
                         ]
                       : [{ label: currentHub.label }]
@@ -1024,7 +1334,7 @@ function SchoolAdminPortalInner({
                     key={m.id}
                     type="button"
                     onClick={() => {
-                      setActiveTab(m.id);
+                      navigateToTab(m.id);
                       setGlobalQuery('');
                     }}
                     className="w-full px-3.5 py-2.5 text-left text-xs text-slate-200 hover:bg-[#122b5e] flex items-center justify-between gap-2"
@@ -1085,8 +1395,13 @@ function SchoolAdminPortalInner({
                           key={act.tab}
                           type="button"
                           onClick={() => {
-                            if (act.openAddStaff) setOpenAddStaffTrigger(true);
-                            setActiveTab(act.tab);
+                            if (act.openAddStaff) {
+                              setStaffDirectoryScope('all');
+                              setOpenAddStaffTrigger(true);
+                              navigateToTab('staff', 'staff_add');
+                            } else {
+                              navigateToTab(act.tab);
+                            }
                             setQuickOpen(false);
                           }}
                           className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-slate-200 hover:bg-[#102652] hover:text-white transition text-left"
@@ -1290,18 +1605,6 @@ function SchoolAdminPortalInner({
               transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
               className="space-y-4"
             >
-              {currentHub && currentHub.targets.length > 1 && (
-                <WorkspaceTabs
-                  tabs={currentHub.targets.map((t) => ({
-                    id: t.id,
-                    label: t.tabLabel || t.label,
-                    icon: t.icon,
-                  }))}
-                  activeTab={activeTab}
-                  onChange={(id) => setActiveTab(id)}
-                />
-              )}
-
               {activeTab === 'overview' && (
                 loadingDashboard && !summary ? (
                   <SkeletonLoader variant="dashboard" />
@@ -1312,27 +1615,59 @@ function SchoolAdminPortalInner({
                     academicSession={academicSession}
                     adminName={session.name}
                     theme={theme}
-                    onNavigate={(tab) => setActiveTab(tab)}
+                    onNavigate={(tab) => navigateToTab(tab)}
                     onUploadQuickDocument={handleQuickDocUpload}
                     onDownloadDocument={handleDownloadQuickDoc}
                     onOpenPaymentModal={() => setPaymentModalOpen(true)}
                     onPopulateSchoolData={handlePopulateSchoolData}
                     populatingData={populatingSchoolData}
                     onQuickAddStaff={() => {
+                      setStaffDirectoryScope('all');
                       setOpenAddStaffTrigger(true);
-                      setActiveTab('staff');
+                      navigateToTab('staff', 'staff_add');
                     }}
                   />
                 )
               )}
               {activeTab === 'students' && visibleNav.some((n) => n.id === 'students') && (
-                <StudentsView session={session} authUser={authUser} notify={notify} />
+                <StudentsView
+                  session={session}
+                  authUser={authUser}
+                  notify={notify}
+                  initialStatusFilter={studentStatusFilter}
+                  onOpenPromotion={
+                    hasAccess('students', 'edit') ? () => navigateToTab('student_promotion', 'student_promotion') : undefined
+                  }
+                  onOpenTcPage={(st) => {
+                    setTcPreselectedStudent(st || null);
+                    navigateToTab('transfer_certificate', 'transfer_certificate');
+                  }}
+                />
+              )}
+              {activeTab === 'student_promotion' && visibleNav.some((n) => n.id === 'student_promotion') && (
+                <StudentPromotionPage
+                  session={session}
+                  authUser={authUser}
+                  notify={notify}
+                  onBackToStudents={() => navigateToTab('students', 'students')}
+                />
+              )}
+              {activeTab === 'transfer_certificate' && visibleNav.some((n) => n.id === 'transfer_certificate') && (
+                <TransferCertificatePage
+                  session={session}
+                  authUser={authUser}
+                  school={currentSchool}
+                  notify={notify}
+                  preselectedStudent={tcPreselectedStudent}
+                  onClearPreselectedStudent={() => setTcPreselectedStudent(null)}
+                  onBackToStudents={() => navigateToTab('students', 'students')}
+                />
               )}
               {activeTab === 'admissions' && visibleNav.some((n) => n.id === 'admissions') && (
                 <AdmissionsView session={session} authUser={authUser} notify={notify} />
               )}
               {activeTab === 'attendance' && visibleNav.some((n) => n.id === 'attendance') && (
-                <AttendanceView session={session} authUser={authUser} notify={notify} />
+                <AttendanceView session={session} authUser={authUser} notify={notify} studentAttendanceOnly />
               )}
               {activeTab === 'attendance_calendar' && visibleNav.some((n) => n.id === 'attendance_calendar') && (
                 <AttendanceCalendarPage
@@ -1340,7 +1675,7 @@ function SchoolAdminPortalInner({
                   authUser={authUser}
                   notify={notify}
                   showModuleNav={false}
-                  onNavigate={(tab) => setActiveTab(tab)}
+                  onNavigate={(tab) => navigateToTab(tab)}
                 />
               )}
               {activeTab === 'employee_attendance' && visibleNav.some((n) => n.id === 'employee_attendance') && (
@@ -1349,10 +1684,10 @@ function SchoolAdminPortalInner({
                   authUser={authUser}
                   notify={notify}
                   showModuleNav={false}
-                  onNavigate={(tab) => setActiveTab(tab)}
+                  onNavigate={(tab) => navigateToTab(tab)}
                   onOpenEmployeeDetail={(employeeId, year, month) => {
                     setAttendanceDetailTarget({ employeeId, year, month });
-                    setActiveTab('monthly_attendance_detail');
+                    navigateToTab('monthly_attendance_detail');
                   }}
                 />
               )}
@@ -1363,13 +1698,13 @@ function SchoolAdminPortalInner({
                     authUser={authUser}
                     notify={notify}
                     showModuleNav={false}
-                    onNavigate={(tab) => setActiveTab(tab)}
+                    onNavigate={(tab) => navigateToTab(tab)}
                     onOpenPayroll={
-                      visibleNav.some((n) => n.id === 'payroll') ? () => setActiveTab('payroll') : undefined
+                      visibleNav.some((n) => n.id === 'payroll') ? () => navigateToTab('payroll') : undefined
                     }
                     onOpenEmployeeDetail={(employeeId, year, month) => {
                       setAttendanceDetailTarget({ employeeId, year, month });
-                      setActiveTab('monthly_attendance_detail');
+                      navigateToTab('monthly_attendance_detail');
                     }}
                   />
                 )}
@@ -1383,9 +1718,9 @@ function SchoolAdminPortalInner({
                     initialEmployeeId={attendanceDetailTarget?.employeeId}
                     initialYear={attendanceDetailTarget?.year}
                     initialMonth={attendanceDetailTarget?.month}
-                    onNavigate={(tab) => setActiveTab(tab)}
-                    onNavigateDashboard={() => setActiveTab('overview')}
-                    onBackToMonthlySummary={() => setActiveTab('monthly_attendance_summary')}
+                    onNavigate={(tab) => navigateToTab(tab)}
+                    onNavigateDashboard={() => navigateToTab('overview')}
+                    onBackToMonthlySummary={() => navigateToTab('monthly_attendance_summary')}
                   />
                 )}
               {activeTab === 'teachers' && visibleNav.some((n) => n.id === 'teachers') && (
@@ -1401,8 +1736,8 @@ function SchoolAdminPortalInner({
               )}
               {activeTab === 'staff' && visibleNav.some((n) => n.id === 'staff') && (
                 <StaffView
-                  key="staff"
-                  directoryScope="non_teaching"
+                  key={`staff-${staffDirectoryScope}`}
+                  directoryScope={staffDirectoryScope}
                   session={session}
                   authUser={authUser}
                   notify={notify}
@@ -1423,7 +1758,12 @@ function SchoolAdminPortalInner({
                 <OrgChainView session={session} authUser={authUser} notify={notify} />
               )}
               {activeTab === 'fees' && visibleNav.some((n) => n.id === 'fees') && (
-                <FeesView session={session} authUser={authUser} notify={notify} />
+                <FeesView
+                  session={session}
+                  authUser={authUser}
+                  notify={notify}
+                  title={activeNavKey === 'student_fees' ? 'Student Fee Demands & Collection' : undefined}
+                />
               )}
               {activeTab === 'payroll' && visibleNav.some((n) => n.id === 'payroll') && (
                 <PayrollView session={session} authUser={authUser} notify={notify} />
@@ -1438,28 +1778,39 @@ function SchoolAdminPortalInner({
                 <ExcelImportView session={session} authUser={authUser} notify={notify} />
               )}
               {activeTab === 'dept_transport' && visibleNav.some((n) => n.id === 'dept_transport') && (
-                <ExecutiveDeptSummariesView session={session} authUser={authUser} mode="transport" notify={notify} onNavigate={(t) => setActiveTab(t)} />
+                <ExecutiveDeptSummariesView session={session} authUser={authUser} mode="transport" notify={notify} onNavigate={(t) => navigateToTab(t)} />
               )}
               {activeTab === 'dept_hostel' && visibleNav.some((n) => n.id === 'dept_hostel') && (
-                <ExecutiveDeptSummariesView session={session} authUser={authUser} mode="hostel" notify={notify} onNavigate={(t) => setActiveTab(t)} />
+                <ExecutiveDeptSummariesView session={session} authUser={authUser} mode="hostel" notify={notify} onNavigate={(t) => navigateToTab(t)} />
               )}
               {activeTab === 'dept_academics' && visibleNav.some((n) => n.id === 'dept_academics') && (
-                <ExecutiveDeptSummariesView session={session} authUser={authUser} mode="academics" notify={notify} onNavigate={(t) => setActiveTab(t)} />
+                <ExecutiveDeptSummariesView session={session} authUser={authUser} mode="academics" notify={notify} onNavigate={(t) => navigateToTab(t)} />
               )}
               {activeTab === 'dept_inventory' && visibleNav.some((n) => n.id === 'dept_inventory') && (
-                <ExecutiveDeptSummariesView session={session} authUser={authUser} mode="inventory" notify={notify} onNavigate={(t) => setActiveTab(t)} />
+                <ExecutiveDeptSummariesView session={session} authUser={authUser} mode="inventory" notify={notify} onNavigate={(t) => navigateToTab(t)} />
               )}
               {activeTab === 'custom_fields' && visibleNav.some((n) => n.id === 'custom_fields') && (
                 <CustomFieldsView session={session} authUser={authUser} notify={notify} />
               )}
               {activeTab === 'documents' && visibleNav.some((n) => n.id === 'documents') && (
-                <DocumentsView session={session} authUser={authUser} notify={notify} />
+                <DocumentsView
+                  session={session}
+                  authUser={authUser}
+                  notify={notify}
+                  initialCategoryFilter={docCategoryFilter}
+                  title={docCategoryFilter === 'student' ? 'Student Documents' : undefined}
+                />
               )}
               {activeTab === 'calendar' && visibleNav.some((n) => n.id === 'calendar') && (
                 <CalendarView session={session} authUser={authUser} notify={notify} />
               )}
               {activeTab === 'reports' && visibleNav.some((n) => n.id === 'reports') && (
-                <ReportsAuditView session={session} authUser={authUser} />
+                <ReportsAuditView
+                  session={session}
+                  authUser={authUser}
+                  initialEntityFilter={reportEntityFilter}
+                  title={reportEntityFilter === 'student' ? 'Student Reports & Audit' : undefined}
+                />
               )}
             </motion.div>
           </AnimatePresence>

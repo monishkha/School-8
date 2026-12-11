@@ -27,7 +27,6 @@ import {
   Crown,
   Database,
   Download,
-  Eye,
   FileText,
   GraduationCap,
   HelpCircle,
@@ -41,10 +40,8 @@ import {
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
-  PauseCircle,
   Pencil,
   Phone,
-  PlayCircle,
   Plus,
   Receipt,
   RefreshCw,
@@ -137,7 +134,8 @@ import {
 } from '../lib/types';
 import { computePlatformMetrics, enforceUnlimitedPlanPolicy, PlatformMetricsSummary } from '../lib/platformAnalytics';
 import { downloadCsv, generateSubscriptionInvoicePdf } from '../lib/exports';
-import { AnimatedNumber, CampusGlowSvg, ConfirmDialog, usePointerShine } from '../components/UiPrimitives';
+import { AnimatedNumber, CampusGlowSvg, ConfirmDialog, KebabActionMenu, usePointerShine } from '../components/UiPrimitives';
+import { formatMonthShortIN } from '../lib/dateFormat';
 import { usePlatformTheme } from '../lib/useTheme';
 import {
   EditSchoolModal,
@@ -310,6 +308,7 @@ export function SuperAdminPortal({
   const [page, setPage] = useState('Dashboard');
   const pageHistory = useRef<string[]>([]);
   const prefersReduced = useReducedMotion();
+  const [collapsedSaHubs, setCollapsedSaHubs] = useState<Record<string, boolean>>({});
   const { theme, toggleTheme } = usePlatformTheme();
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [notifPopoverOpen, setNotifPopoverOpen] = useState(false);
@@ -544,7 +543,7 @@ export function SuperAdminPortal({
     for (let i = 5; i >= 0; i--) {
       const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
       months.push({
-        m: d.toLocaleDateString('en-US', { month: 'short' }),
+        m: formatMonthShortIN(d),
         key: `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`,
         v: 0,
       });
@@ -564,7 +563,7 @@ export function SuperAdminPortal({
     for (let i = 5; i >= 0; i--) {
       const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
       months.push({
-        m: d.toLocaleDateString('en-US', { month: 'short' }),
+        m: formatMonthShortIN(d),
         key: `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`,
         schools: 0,
       });
@@ -826,20 +825,65 @@ export function SuperAdminPortal({
                   hub.id === 'Alerts & Support'
                     ? (openTicketCount || 0) + unreadNotifCount
                     : 0;
+                const isMulti = hub.pages.length > 1 && hub.showTabs;
+                const isOpen = !collapsedSaHubs[hub.id];
+
+                if (sidebarCollapsed || !isMulti) {
+                  return (
+                    <button
+                      key={hub.id}
+                      title={sidebarCollapsed ? hub.id : undefined}
+                      className={`nav-item ${active ? 'active' : ''}`}
+                      onClick={() => {
+                        if (!hub.pages.includes(page)) go(hub.pages[0]);
+                        else setMobile(false);
+                      }}
+                    >
+                      <Icon size={18} />
+                      <span>{hub.id}</span>
+                      {alertBadge > 0 && <em>{alertBadge}</em>}
+                    </button>
+                  );
+                }
+
                 return (
-                  <button
-                    key={hub.id}
-                    title={sidebarCollapsed ? hub.id : undefined}
-                    className={`nav-item ${active ? 'active' : ''}`}
-                    onClick={() => {
-                      if (!hub.pages.includes(page)) go(hub.pages[0]);
-                      else setMobile(false);
-                    }}
-                  >
-                    <Icon size={18} />
-                    <span>{hub.id}</span>
-                    {alertBadge > 0 && <em>{alertBadge}</em>}
-                  </button>
+                  <div className="sa-hub-card" key={hub.id}>
+                    <button
+                      type="button"
+                      aria-expanded={isOpen}
+                      className="sa-hub-header"
+                      onClick={() => setCollapsedSaHubs((prev) => ({ ...prev, [hub.id]: !prev[hub.id] }))}
+                    >
+                      <span className="sa-hub-title">
+                        <Icon size={16} />
+                        <span>{hub.id}</span>
+                      </span>
+                      <span className="sa-hub-right">
+                        {alertBadge > 0 && <em>{alertBadge}</em>}
+                        {isOpen ? <ChevronDown size={14} className="sa-hub-chevron" /> : <ChevronRight size={14} className="sa-hub-chevron" />}
+                      </span>
+                    </button>
+                    {isOpen && (
+                      <div className="sa-nav-sublist">
+                        {hub.pages.map((subPage) => {
+                          const subActive = page === subPage;
+                          return (
+                            <button
+                              key={subPage}
+                              type="button"
+                              className={`sa-nav-subitem ${subActive ? 'active' : ''}`}
+                              onClick={() => {
+                                go(subPage);
+                                setMobile(false);
+                              }}
+                            >
+                              <span>{subPage}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
                 );
               })}
             </div>
@@ -2092,7 +2136,7 @@ function SchoolsPage({
                 <tr
                   key={s.recordId}
                   onClick={(e) => {
-                    if ((e.target as HTMLElement)?.closest('button, a, input, select')) return;
+                    if ((e.target as HTMLElement)?.closest('button, a, input, select, [data-no-row-click]')) return;
                     setProfileInitialTab('Overview');
                     setSelected(s);
                     go('School Profile');
@@ -2118,69 +2162,52 @@ function SchoolsPage({
                     </span>
                   </td>
                   <td>
-                    <div className="row-actions">
-                      <button
-                        className="icon-action"
-                        title={`View ${s.name}`}
-                        aria-label={`View ${s.name}`}
-                        onClick={() => {
-                          setProfileInitialTab('Overview');
-                          setSelected(s);
-                          go('School Profile');
-                        }}
-                      >
-                        <Eye size={15} />
-                      </button>
-                      <button
-                        className="mini"
-                        title={`Configure Modules for ${s.name}`}
-                        onClick={() => {
-                          setProfileInitialTab('Modules & Access');
-                          setSelected(s);
-                          go('School Profile');
-                        }}
-                      >
-                        <Layers size={12} /> Modules
-                      </button>
-                      <button
-                        className="icon-action"
-                        title={`Edit ${s.name}`}
-                        aria-label={`Edit ${s.name}`}
-                        onClick={() => onEdit(s)}
-                      >
-                        <Pencil size={14} />
-                      </button>
-                      <button
-                        className="icon-action"
-                        title={`Reset Admin Password for ${s.name}`}
-                        aria-label={`Reset Admin Password for ${s.name}`}
-                        onClick={() => onResetAdmin(s)}
-                      >
-                        <KeyRound size={14} />
-                      </button>
-                      <button
-                        type="button"
-                        className="mini"
-                        title={`Grant 7-day trial to ${s.name}`}
-                        onClick={() => onGrantTrial(s)}
-                      >
-                        <Clock3 size={12} /> 7d Trial
-                      </button>
-                      <button
-                        className={`mini ${s.rawStatus === 'ACTIVE' ? 'danger' : 'primary'}`}
-                        onClick={() => onToggleStatus(s)}
-                      >
-                        {s.rawStatus === 'ACTIVE' ? (
-                          <>
-                            <PauseCircle size={13} /> Suspend
-                          </>
-                        ) : (
-                          <>
-                            <PlayCircle size={13} /> Activate
-                          </>
-                        )}
-                      </button>
-                    </div>
+                    <KebabActionMenu
+                      ariaLabel={`Actions for ${s.name}`}
+                      items={[
+                        {
+                          key: 'view',
+                          label: 'View School Profile',
+                          variant: 'accent',
+                          onClick: () => {
+                            setProfileInitialTab('Overview');
+                            setSelected(s);
+                            go('School Profile');
+                          },
+                        },
+                        {
+                          key: 'modules',
+                          label: 'Configure Modules',
+                          onClick: () => {
+                            setProfileInitialTab('Modules & Access');
+                            setSelected(s);
+                            go('School Profile');
+                          },
+                        },
+                        {
+                          key: 'edit',
+                          label: 'Edit School',
+                          onClick: () => onEdit(s),
+                        },
+                        {
+                          key: 'reset_pwd',
+                          label: 'Reset Admin Password',
+                          variant: 'warning',
+                          onClick: () => onResetAdmin(s),
+                        },
+                        {
+                          key: 'trial',
+                          label: 'Grant 7-Day Trial',
+                          onClick: () => onGrantTrial(s),
+                        },
+                        {
+                          key: 'status',
+                          label: s.rawStatus === 'ACTIVE' ? 'Suspend School' : 'Activate School',
+                          variant: s.rawStatus === 'ACTIVE' ? 'danger' : 'success',
+                          onClick: () => onToggleStatus(s),
+                        },
+                      ]}
+                    />
                   </td>
                 </tr>
               ))}
@@ -2572,7 +2599,6 @@ function SchoolProfile({
               <table>
                 <thead>
                   <tr>
-                    <th>ID</th>
                     <th>Name</th>
                     <th>Class</th>
                     <th>Status</th>
@@ -2581,7 +2607,6 @@ function SchoolProfile({
                 <tbody>
                   {(details?.students || []).map((st: any) => (
                     <tr key={st.id}>
-                      <td>{st.payload?.admissionNo || st.id}</td>
                       <td>{st.payload?.name}</td>
                       <td>{st.payload?.className || '—'}</td>
                       <td>{st.status}</td>
@@ -2589,7 +2614,7 @@ function SchoolProfile({
                   ))}
                   {!details?.students?.length && (
                     <tr>
-                      <td colSpan={4} className="empty">
+                      <td colSpan={3} className="empty">
                         No student records added inside this school yet.
                       </td>
                     </tr>

@@ -7,7 +7,6 @@ import {
   ChevronDown,
   Clock3,
   Download,
-  Eye,
   FileCheck2,
   FileText,
   Image as ImageIcon,
@@ -838,7 +837,7 @@ export function EmployeeDocumentsTab({
                       }
                       className="inline-flex items-center gap-1 rounded-md bg-slate-800/80 hover:bg-slate-700 px-2 py-1 text-[11px] text-slate-200"
                     >
-                      <Eye className="w-3 h-3" /> Preview
+                      <FileText className="w-3 h-3" /> Preview
                     </button>
 
                     <a

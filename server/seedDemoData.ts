@@ -1926,7 +1926,7 @@ function buildSchoolOperationalOps(params: {
 
   const customFieldSpecs = [
     { entityType: 'student', label: 'Blood Group', fieldKey: 'blood_group', fieldType: 'select', options: 'A+,A-,B+,B-,O+,O-,AB+,AB-', required: false },
-    { entityType: 'student', label: 'APAAR / PEN ID', fieldKey: 'apaar_pen_id', fieldType: 'text', options: '', required: false },
+    { entityType: 'student', label: 'Aadhaar Number (Optional)', fieldKey: 'aadhaar_no', fieldType: 'text', options: '', required: false },
     { entityType: 'staff', label: 'Emergency Contact Relation', fieldKey: 'emergency_relation', fieldType: 'text', options: '', required: false },
     { entityType: 'admission', label: 'Previous School TC Number', fieldKey: 'previous_tc_no', fieldType: 'text', options: '', required: false },
   ];

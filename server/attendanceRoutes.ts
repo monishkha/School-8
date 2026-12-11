@@ -152,9 +152,11 @@ export function verifyUnlockPinAgainstDoc(
 }
 
 /**
- * Enforces that ONLY assigned class teachers (or active substitute teachers for that date)
- * can mark or modify Student Attendance (`attendance` subcollection).
- * School Admin and HR roles are explicitly blocked from taking student attendance.
+ * Enforces Student Attendance (`attendance` subcollection) write access:
+ * - School Admin / Platform Owner / Principal -> full access across all classes
+ * - Assigned Class Teachers (or active substitute teachers for that date) -> scoped to assigned + cover classes
+ * - Non-HR roles explicitly granted `attendance.create` / `attendance.edit` / `attendance.mark` via Roles & Permissions -> allowed
+ * - HR-only roles and unauthorized staff remain blocked (`STUDENT_ATTENDANCE_TEACHER_ONLY`)
  */
 export async function assertStudentAttendanceTeacherAccess(params: {
   ctx: SharedSchoolContext;
@@ -166,30 +168,50 @@ export async function assertStudentAttendanceTeacherAccess(params: {
 }): Promise<{ allowed: boolean; status?: number; error?: string; message?: string }> {
   const { ctx, idToken, schoolId } = params;
 
-  if (ctx.isSchoolAdmin || isHrRoleSession(ctx.portalSession)) {
+  const roleKey = String(ctx.roleKey || '').toLowerCase();
+  const roleName = String(ctx.portalSession.roleName || '').toLowerCase();
+
+  if (
+    ctx.isSchoolAdmin ||
+    ctx.isPlatformOwner ||
+    ctx.permissions.includes('*') ||
+    roleKey === 'principal'
+  ) {
+    return { allowed: true };
+  }
+
+  if (isHrRoleSession(ctx.portalSession)) {
     return {
       allowed: false,
       status: 403,
       error: 'STUDENT_ATTENDANCE_TEACHER_ONLY',
       message:
-        'Student attendance can only be marked by Assigned Class Teachers. School Admin and HR do not take student attendance.',
+        'HR Staff manages Employee Attendance only. Student attendance is handled by Teachers, School Admin, or authorized staff roles.',
     };
   }
 
-  const roleKey = String(ctx.roleKey || '').toLowerCase();
-  const roleName = String(ctx.portalSession.roleName || '').toLowerCase();
   const isTeacherActor =
     roleKey === 'teacher' ||
     Boolean(ctx.memberDoc?.payload?.isTeacher) ||
     roleName.includes('teacher');
 
-  if (!isTeacherActor) {
+  const hasStudentAttPerm =
+    hasEffectiveModulePermission(ctx.portalSession, 'attendance', 'create', ctx.enabledModules) ||
+    hasEffectiveModulePermission(ctx.portalSession, 'attendance', 'edit', ctx.enabledModules) ||
+    (isModuleEnabledInList(ctx.enabledModules, 'attendance') && ctx.permissions.includes('attendance.mark'));
+
+  if (!isTeacherActor && !hasStudentAttPerm) {
     return {
       allowed: false,
       status: 403,
       error: 'STUDENT_ATTENDANCE_TEACHER_ONLY',
-      message: 'Only teachers assigned as class teachers can mark or edit student attendance.',
+      message: 'Only assigned Class Teachers, School Admin, or roles with Student Attendance permission can mark student attendance.',
     };
+  }
+
+  // Non-teacher staff roles explicitly granted attendance permission (without class restriction) get full access
+  if (!isTeacherActor && hasStudentAttPerm && (ctx.assignedClassIds || []).length === 0) {
+    return { allowed: true };
   }
 
   let effectiveClassId = String(params.targetClassId || '').trim();

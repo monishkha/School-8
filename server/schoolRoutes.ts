@@ -487,6 +487,11 @@ export function createSchoolRouter(deps: SchoolRoutesDeps) {
         roles,
         permissions: permInfo.permissions,
         permissionModules: permInfo.permissionModules,
+        actorRoleKey: ctx.portalSession.roleKey,
+        actorRoleName: ctx.portalSession.roleName,
+        actorPermissions: ctx.portalSession.permissions,
+        actorPermissionMatrix: ctx.portalSession.permissionMatrix,
+        actorAssignedClassIds: ctx.portalSession.assignedClassIds,
       });
     } catch (err: any) {
       deps.recordServerError(req.path, err?.message || 'Failed to load entitlements');
@@ -807,6 +812,12 @@ export function createSchoolRouter(deps: SchoolRoutesDeps) {
         if (requestedRoleKey === 'parent') {
           return res.status(403).json({ error: 'Parent role is disabled.' });
         }
+        if (requestedRoleKey === 'school_admin') {
+          return res.status(403).json({
+            error: 'PROTECTED_ROLE',
+            message: 'School Admin is a protected primary role and cannot be duplicated or overridden.',
+          });
+        }
         const roleReqs = getRoleRequiredModules(payload);
         const disabledRoleMod = roleReqs.find((m) => !isModuleEnabledInList(ctx.enabledModules, m));
         if (disabledRoleMod) {
@@ -1096,9 +1107,16 @@ export function createSchoolRouter(deps: SchoolRoutesDeps) {
       }
 
       if (subcollection === 'custom_roles') {
-        const requestedRoleKey = String(nextPayload?.key || nextPayload?.roleKey || '').trim().toLowerCase();
-        if (requestedRoleKey === 'parent') {
+        const existingRoleKey = String(existing.payload?.key || existing.payload?.roleKey || '').trim().toLowerCase();
+        const requestedRoleKey = String(nextPayload?.key || nextPayload?.roleKey || existingRoleKey).trim().toLowerCase();
+        if (requestedRoleKey === 'parent' || existingRoleKey === 'parent') {
           return res.status(403).json({ error: 'Parent role is disabled.' });
+        }
+        if (existingRoleKey === 'school_admin' || requestedRoleKey === 'school_admin') {
+          return res.status(403).json({
+            error: 'PROTECTED_ROLE',
+            message: 'School Admin is the protected primary role with full access and cannot be modified or restricted.',
+          });
         }
         const roleReqs = getRoleRequiredModules(nextPayload);
         const disabledRoleMod = roleReqs.find((m) => !isModuleEnabledInList(ctx.enabledModules, m));
@@ -1197,6 +1215,49 @@ export function createSchoolRouter(deps: SchoolRoutesDeps) {
         });
       }
 
+      if (subcollection === 'custom_roles') {
+        const effectiveRoleKey = String(nextPayload?.key || existing.payload?.key || '').trim().toLowerCase();
+        if (effectiveRoleKey && effectiveRoleKey !== 'school_admin') {
+          const [schoolMembers, schoolStaff] = await Promise.all([
+            fsListCollection<SchoolEntityDoc<any>>(ctx.idToken, `schools/${schoolId}/members`).catch(() => []),
+            fsListCollection<SchoolEntityDoc<any>>(ctx.idToken, `schools/${schoolId}/staff`).catch(() => []),
+          ]);
+          const syncedMatrix = nextPayload?.matrix || {};
+          const syncedPermissions = Array.isArray(nextPayload?.permissions) ? nextPayload.permissions : [];
+          const syncedRoleName = String(nextPayload?.name || existing.payload?.name || effectiveRoleKey).trim();
+          for (const mem of schoolMembers) {
+            if (String(mem.payload?.roleKey || '').trim().toLowerCase() !== effectiveRoleKey) continue;
+            ops.push({
+              docPath: `schools/${schoolId}/members/${mem.id}`,
+              mode: 'update',
+              serverTimestampFields: ['updatedAt'],
+              data: {
+                payload: {
+                  ...(mem.payload || {}),
+                  roleName: syncedRoleName,
+                  permissionMatrix: syncedMatrix,
+                  permissions: syncedPermissions,
+                },
+              },
+            });
+          }
+          for (const stf of schoolStaff) {
+            if (String(stf.payload?.roleKey || '').trim().toLowerCase() !== effectiveRoleKey) continue;
+            ops.push({
+              docPath: `schools/${schoolId}/staff/${stf.id}`,
+              mode: 'update',
+              serverTimestampFields: ['updatedAt'],
+              data: {
+                payload: {
+                  ...(stf.payload || {}),
+                  roleName: syncedRoleName,
+                },
+              },
+            });
+          }
+        }
+      }
+
       await fsCommit(ctx.idToken, ops);
       return res.json({ updated: true, id: docId });
     } catch (err: any) {
@@ -1237,6 +1298,15 @@ export function createSchoolRouter(deps: SchoolRoutesDeps) {
       const existing = await fsGetDoc<SchoolEntityDoc<any>>(ctx.idToken, `schools/${schoolId}/${subcollection}/${docId}`);
       if (!existing || existing.schoolId !== schoolId) {
         return res.status(404).json({ error: 'Record not found.' });
+      }
+      if (
+        subcollection === 'custom_roles' &&
+        (String(existing.payload?.key || '').trim().toLowerCase() === 'school_admin' || Boolean(existing.payload?.isSystem))
+      ) {
+        return res.status(403).json({
+          error: 'PROTECTED_ROLE',
+          message: 'Primary School Admin and system roles cannot be deleted.',
+        });
       }
 
       if (subcollection === 'attendance') {
@@ -2068,9 +2138,13 @@ export function createSchoolRouter(deps: SchoolRoutesDeps) {
       const schema = z.object({
         tcNumber: z.string().max(64).optional(),
         issueDate: z.string().min(4).max(32),
+        dateOfLeaving: z.string().max(32).optional().default(''),
         reason: z.string().min(2).max(300),
         conduct: z.string().max(120).optional().default('Good'),
         remarks: z.string().max(400).optional().default(''),
+        motherName: z.string().max(160).optional().default(''),
+        dob: z.string().max(32).optional().default(''),
+        academicSession: z.string().max(40).optional().default(''),
       });
       const input = schema.parse(req.body || {});
 
@@ -2088,6 +2162,10 @@ export function createSchoolRouter(deps: SchoolRoutesDeps) {
         `TC-${new Date().getFullYear()}-${String(Math.floor(1000 + Math.random() * 9000))}`;
       const nowIso = new Date().toISOString();
       const accessEmails = ctx.school.accessEmails || [ctx.actorEmail];
+      const resolvedLeavingDate = (input.dateOfLeaving || '').trim() || input.issueDate;
+      const resolvedMotherName = (input.motherName || '').trim() || p.motherName || '';
+      const resolvedDob = (input.dob || '').trim() || p.dob || '';
+      const resolvedSession = (input.academicSession || '').trim() || p.academicSession || '';
 
       const [hostelAllocations, hostelRooms, transportAssignments, fees] = await Promise.all([
         fsListCollection<SchoolEntityDoc<any>>(ctx.idToken, `schools/${schoolId}/hostel_allocations`).catch(() => []),
@@ -2168,7 +2246,7 @@ export function createSchoolRouter(deps: SchoolRoutesDeps) {
       const tcRecordId = makeId('tcr');
       const existingHistory = Array.isArray(p.sessionHistory) ? p.sessionHistory : [];
       const historyEntry = {
-        fromSession: p.academicSession || 'Current',
+        fromSession: resolvedSession || 'Current',
         toSession: 'TC Issued',
         outcome: 'TC_ISSUED',
         fromClassId: p.classId || '',
@@ -2183,6 +2261,9 @@ export function createSchoolRouter(deps: SchoolRoutesDeps) {
 
       const updatedStudentPayload = {
         ...p,
+        motherName: resolvedMotherName,
+        dob: resolvedDob,
+        academicSession: resolvedSession,
         previousClassId: p.classId || '',
         previousClassName: p.className || '',
         classId: '',
@@ -2194,6 +2275,7 @@ export function createSchoolRouter(deps: SchoolRoutesDeps) {
         tcIssued: true,
         tcNumber,
         tcIssueDate: input.issueDate,
+        tcLeavingDate: resolvedLeavingDate,
         tcReason: input.reason,
         tcConduct: input.conduct,
         tcRemarks: input.remarks,
@@ -2226,10 +2308,13 @@ export function createSchoolRouter(deps: SchoolRoutesDeps) {
             studentName: p.name,
             admissionNo: p.admissionNo || '',
             guardianName: p.guardianName || '',
+            motherName: resolvedMotherName,
+            dob: resolvedDob,
             lastClassName: p.className || '',
-            academicSession: p.academicSession || '',
+            academicSession: resolvedSession,
             tcNumber,
             issueDate: input.issueDate,
+            dateOfLeaving: resolvedLeavingDate,
             reason: input.reason,
             conduct: input.conduct,
             remarks: input.remarks,

@@ -395,9 +395,14 @@ html.theme-light .erp-theme-scope header {
 /* Arbitrary dark hex backgrounds used inside tables, rows, cards & modals (never modal backdrops) */
 html.theme-light .erp-theme-scope :is(
   [class*="bg-[#0"],
-  [class*="bg-[#10"],
-  [class*="bg-[#11"],
-  [class*="bg-[#12"]
+  [class*="bg-[#1"],
+  [class*="bg-slate-9"],
+  [class*="bg-slate-8"],
+  [class*="bg-indigo-9"],
+  [class*="bg-violet-9"],
+  [class*="bg-sky-9"],
+  [class*="bg-cyan-9"],
+  .bg-black
 ):not([class*="bg-gradient-"]):not(.fixed) {
   background-color: #ffffff !important;
 }
@@ -407,22 +412,37 @@ html.theme-light .erp-theme-scope .fixed.inset-0 {
 }
 
 html.theme-light .erp-theme-scope :is(
-  [class*="bg-[#0713"],
-  [class*="bg-[#0714"],
-  [class*="bg-[#0814"],
-  [class*="bg-[#0815"],
-  [class*="bg-[#0918"],
+  [class*="bg-[#050"],
+  [class*="bg-[#060"],
+  [class*="bg-[#061"],
+  [class*="bg-[#071"],
+  [class*="bg-[#081"],
+  [class*="bg-[#091"],
   [class*="bg-[#0a1"],
-  [class*="bg-[#0b1"]
+  [class*="bg-[#0b1"],
+  [class*="bg-[#0c1"],
+  [class*="bg-[#0d1"]
 ):not([class*="bg-gradient-"]):not(.fixed) {
   background-color: #f8fafc !important;
 }
 
 /* Modal & ConfirmDialog surfaces in light mode */
-html.theme-light .erp-theme-scope [class*="from-[#0e2249]"] {
+html.theme-light .erp-theme-scope [class*="from-[#0e2249]"],
+html.theme-light .erp-theme-scope [class*="from-[#0b1f49]"],
+html.theme-light .erp-theme-scope [class*="from-[#0e1e47]"],
+html.theme-light .erp-theme-scope [class*="from-[#10295"],
+html.theme-light .erp-theme-scope [class*="from-cyan-500/1"],
+html.theme-light .erp-theme-scope [class*="from-indigo-500/1"],
+html.theme-light .erp-theme-scope [class*="from-emerald-500/1"] {
   background: #ffffff !important;
+  background-image: none !important;
   border-color: #cbd5e1 !important;
-  box-shadow: 0 24px 64px rgba(15, 23, 42, 0.2) !important;
+  box-shadow: 0 12px 36px rgba(15, 23, 42, 0.1) !important;
+}
+
+html.theme-light .erp-theme-scope [class*="from-cyan-500/1"] {
+  background: #eff6ff !important;
+  border-color: #38bdf8 !important;
 }
 
 html.theme-light .erp-theme-scope button[aria-label="Close modal"],
@@ -439,7 +459,8 @@ html.theme-light .erp-theme-scope button[aria-label="Dismiss message"]:hover {
 
 /* Progress bar tracks in light mode */
 html.theme-light .erp-theme-scope .bg-\[\#0f2552\],
-html.theme-light .erp-theme-scope .bg-\[\#102652\] {
+html.theme-light .erp-theme-scope .bg-\[\#102652\],
+html.theme-light .erp-theme-scope .bg-\[\#152d5c\] {
   background-color: #e2e8f0 !important;
 }
 
@@ -447,62 +468,151 @@ html.theme-light .erp-theme-scope [class*="hover:bg-[#"]:hover:not([class*="bg-g
   background-color: #eff6ff !important;
 }
 
-/* Arbitrary dark hex borders */
+/* Light-mode translucent badges/chips (Class, Stream, Hostel, Bus, Status pills, filter chips) */
+html.theme-light .erp-theme-scope [class*="bg-cyan-500/1"],
+html.theme-light .erp-theme-scope [class*="bg-cyan-500/2"],
+html.theme-light .erp-theme-scope [class*="bg-sky-500/1"],
+html.theme-light .erp-theme-scope [class*="bg-sky-500/2"],
+html.theme-light .erp-theme-scope [class*="bg-sky-500/3"] {
+  background-color: #e0f2fe !important;
+}
+html.theme-light .erp-theme-scope [class*="bg-indigo-500/1"],
+html.theme-light .erp-theme-scope [class*="bg-indigo-500/2"] {
+  background-color: #eef2ff !important;
+}
+html.theme-light .erp-theme-scope [class*="bg-violet-500/1"],
+html.theme-light .erp-theme-scope [class*="bg-violet-500/2"] {
+  background-color: #f5f3ff !important;
+}
+html.theme-light .erp-theme-scope [class*="bg-emerald-500/1"],
+html.theme-light .erp-theme-scope [class*="bg-emerald-500/2"] {
+  background-color: #dcfce7 !important;
+}
+html.theme-light .erp-theme-scope [class*="bg-amber-500/1"],
+html.theme-light .erp-theme-scope [class*="bg-amber-500/2"] {
+  background-color: #fef3c7 !important;
+}
+html.theme-light .erp-theme-scope [class*="bg-rose-500/1"],
+html.theme-light .erp-theme-scope [class*="bg-rose-500/2"] {
+  background-color: #ffe4e6 !important;
+}
+html.theme-light .erp-theme-scope [class*="bg-slate-500/1"],
+html.theme-light .erp-theme-scope [class*="bg-slate-600/3"],
+html.theme-light .erp-theme-scope [class*="bg-slate-700/"] {
+  background-color: #f1f5f9 !important;
+}
+
+/* Crisp semantic borders in light mode */
+html.theme-light .erp-theme-scope [class*="border-cyan-400"],
+html.theme-light .erp-theme-scope [class*="border-cyan-500"] {
+  border-color: #7dd3fc !important;
+}
+html.theme-light .erp-theme-scope [class*="border-indigo-400"] {
+  border-color: #c7d2fe !important;
+}
+html.theme-light .erp-theme-scope [class*="border-violet-400"],
+html.theme-light .erp-theme-scope [class*="border-violet-500"] {
+  border-color: #ddd6fe !important;
+}
+html.theme-light .erp-theme-scope [class*="border-sky-400"] {
+  border-color: #bae6fd !important;
+}
+html.theme-light .erp-theme-scope [class*="border-emerald-400"],
+html.theme-light .erp-theme-scope [class*="border-emerald-500"] {
+  border-color: #86efac !important;
+}
+html.theme-light .erp-theme-scope [class*="border-amber-400"],
+html.theme-light .erp-theme-scope [class*="border-amber-500"] {
+  border-color: #fcd34d !important;
+}
+html.theme-light .erp-theme-scope [class*="border-rose-400"],
+html.theme-light .erp-theme-scope [class*="border-rose-500"] {
+  border-color: #fda4af !important;
+}
+
+/* Arbitrary dark hex borders & slate borders */
 html.theme-light .erp-theme-scope :is(
   [class*="border-[#1"],
   [class*="border-[#2"],
-  [class*="border-[#3"]
+  [class*="border-[#3"],
+  [class*="border-slate-7"],
+  [class*="border-slate-8"]
 ) {
   border-color: #dbe4f0 !important;
 }
 
-/* Crisp dark typography on light surfaces (keeping white text inside bright gradients/badges) */
-html.theme-light .erp-theme-scope .text-white:not([class*="bg-gradient-"]):not(.erp-btn-primary):not([class*="bg-rose-500"]):not([class*="bg-rose-600"]):not([class*="bg-emerald-500"]):not([class*="bg-emerald-600"]):not([class*="bg-gradient-"] *):not(.erp-btn-primary *) {
+/* Crisp dark typography on light surfaces — preserve white only inside genuine solid/vibrant gradient CTAs */
+html.theme-light .erp-theme-scope .text-white:not(.erp-btn-primary):not(.erp-btn-primary *):not([class*="from-[#0ba7ff]"]):not([class*="from-[#0ba7ff]"] *):not([class*="from-[#0ea5e9]"]):not([class*="from-[#0ea5e9]"] *):not([class*="from-cyan-500"]:not([class*="from-cyan-500/"]) ):not([class*="from-cyan-500"]:not([class*="from-cyan-500/"]) *):not([class*="from-rose-600"]):not([class*="from-rose-600"] *):not([class*="from-emerald-600"]):not([class*="from-emerald-600"] *):not([class*="from-indigo-600"]):not([class*="from-indigo-600"] *):not([class*="bg-rose-500"]:not([class*="bg-rose-500/"]) ):not([class*="bg-rose-600"]:not([class*="bg-rose-600/"]) ):not([class*="bg-emerald-500"]:not([class*="bg-emerald-500/"]) ):not([class*="bg-emerald-600"]:not([class*="bg-emerald-600/"]) ):not([class*="bg-amber-500"]:not([class*="bg-amber-500/"]) ):not([class*="bg-amber-600"]:not([class*="bg-amber-600/"]) ):not([class*="bg-cyan-500"]:not([class*="bg-cyan-500/"]) ):not([class*="bg-cyan-600"]:not([class*="bg-cyan-600/"]) ):not([class*="bg-sky-500"]:not([class*="bg-sky-500/"]) ):not([class*="bg-sky-600"]:not([class*="bg-sky-600/"]) ):not([class*="bg-indigo-600"]:not([class*="bg-indigo-600/"]) ):not([class*="bg-violet-600"]:not([class*="bg-violet-600/"]) ):not([class*="bg-slate-600"]:not([class*="bg-slate-600/"]) ):not([class*="bg-slate-900"]) {
   color: #0f172a !important;
 }
-html.theme-light .erp-theme-scope .text-slate-100:not([class*="bg-gradient-"] *),
-html.theme-light .erp-theme-scope .text-slate-200:not([class*="bg-gradient-"] *) {
+html.theme-light .erp-theme-scope .text-slate-100:not([class*="from-[#0ea5e9]"] *):not([class*="from-[#0ba7ff]"] *),
+html.theme-light .erp-theme-scope .text-slate-200:not([class*="from-[#0ea5e9]"] *):not([class*="from-[#0ba7ff]"] *) {
   color: #1e293b !important;
 }
-html.theme-light .erp-theme-scope .text-slate-300:not([class*="bg-gradient-"] *) {
+html.theme-light .erp-theme-scope .text-slate-300:not([class*="from-[#0ea5e9]"] *):not([class*="from-[#0ba7ff]"] *) {
   color: #334155 !important;
 }
-html.theme-light .erp-theme-scope .text-slate-400:not([class*="bg-gradient-"] *),
-html.theme-light .erp-theme-scope .text-slate-500:not([class*="bg-gradient-"] *) {
-  color: #64748b !important;
+html.theme-light .erp-theme-scope .text-slate-400:not([class*="from-[#0ea5e9]"] *):not([class*="from-[#0ba7ff]"] *),
+html.theme-light .erp-theme-scope .text-slate-500:not([class*="from-[#0ea5e9]"] *):not([class*="from-[#0ba7ff]"] *) {
+  color: #475569 !important;
 }
 
-/* High-contrast light-mode semantic accent text */
-html.theme-light .erp-theme-scope .text-cyan-100,
-html.theme-light .erp-theme-scope .text-cyan-200,
-html.theme-light .erp-theme-scope .text-cyan-300,
-html.theme-light .erp-theme-scope .text-cyan-400,
-html.theme-light .erp-theme-scope .text-sky-300,
-html.theme-light .erp-theme-scope .text-sky-400 {
+/* Preserve white text on solid attendance/CTA pills in light mode */
+html.theme-light .erp-theme-scope :is(
+  [class*="bg-emerald-500"]:not([class*="bg-emerald-500/"]),
+  [class*="bg-emerald-600"]:not([class*="bg-emerald-600/"]),
+  [class*="bg-rose-500"]:not([class*="bg-rose-500/"]),
+  [class*="bg-rose-600"]:not([class*="bg-rose-600/"]),
+  [class*="bg-amber-500"]:not([class*="bg-amber-500/"]),
+  [class*="bg-amber-600"]:not([class*="bg-amber-600/"]),
+  [class*="bg-sky-500"]:not([class*="bg-sky-500/"]),
+  [class*="bg-sky-600"]:not([class*="bg-sky-600/"]),
+  [class*="bg-cyan-500"]:not([class*="bg-cyan-500/"]),
+  [class*="bg-cyan-600"]:not([class*="bg-cyan-600/"]),
+  [class*="bg-indigo-600"]:not([class*="bg-indigo-600/"]),
+  [class*="bg-violet-600"]:not([class*="bg-violet-600/"])
+) {
+  color: #ffffff !important;
+}
+
+/* High-contrast light-mode semantic accent text (includes !text-* variants) */
+html.theme-light .erp-theme-scope [class*="text-cyan-100"],
+html.theme-light .erp-theme-scope [class*="text-cyan-200"],
+html.theme-light .erp-theme-scope [class*="text-cyan-300"],
+html.theme-light .erp-theme-scope [class*="text-cyan-400"],
+html.theme-light .erp-theme-scope [class*="text-sky-100"],
+html.theme-light .erp-theme-scope [class*="text-sky-200"],
+html.theme-light .erp-theme-scope [class*="text-sky-300"],
+html.theme-light .erp-theme-scope [class*="text-sky-400"] {
   color: #0369a1 !important;
 }
-html.theme-light .erp-theme-scope .text-emerald-100,
-html.theme-light .erp-theme-scope .text-emerald-200,
-html.theme-light .erp-theme-scope .text-emerald-300,
-html.theme-light .erp-theme-scope .text-emerald-400 {
+html.theme-light .erp-theme-scope [class*="text-emerald-100"],
+html.theme-light .erp-theme-scope [class*="text-emerald-200"],
+html.theme-light .erp-theme-scope [class*="text-emerald-300"],
+html.theme-light .erp-theme-scope [class*="text-emerald-400"] {
   color: #047857 !important;
 }
-html.theme-light .erp-theme-scope .text-amber-100,
-html.theme-light .erp-theme-scope .text-amber-200,
-html.theme-light .erp-theme-scope .text-amber-300,
-html.theme-light .erp-theme-scope .text-amber-400 {
+html.theme-light .erp-theme-scope [class*="text-amber-100"],
+html.theme-light .erp-theme-scope [class*="text-amber-200"],
+html.theme-light .erp-theme-scope [class*="text-amber-300"],
+html.theme-light .erp-theme-scope [class*="text-amber-400"] {
   color: #b45309 !important;
 }
-html.theme-light .erp-theme-scope .text-rose-100,
-html.theme-light .erp-theme-scope .text-rose-200,
-html.theme-light .erp-theme-scope .text-rose-300,
-html.theme-light .erp-theme-scope .text-rose-400 {
+html.theme-light .erp-theme-scope [class*="text-rose-100"],
+html.theme-light .erp-theme-scope [class*="text-rose-200"],
+html.theme-light .erp-theme-scope [class*="text-rose-300"],
+html.theme-light .erp-theme-scope [class*="text-rose-400"] {
   color: #be123c !important;
 }
-html.theme-light .erp-theme-scope .text-violet-300,
-html.theme-light .erp-theme-scope .text-violet-400,
-html.theme-light .erp-theme-scope .text-indigo-300 {
-  color: #6d28d9 !important;
+html.theme-light .erp-theme-scope [class*="text-violet-100"],
+html.theme-light .erp-theme-scope [class*="text-violet-200"],
+html.theme-light .erp-theme-scope [class*="text-violet-300"],
+html.theme-light .erp-theme-scope [class*="text-violet-400"],
+html.theme-light .erp-theme-scope [class*="text-indigo-100"],
+html.theme-light .erp-theme-scope [class*="text-indigo-200"],
+html.theme-light .erp-theme-scope [class*="text-indigo-300"],
+html.theme-light .erp-theme-scope [class*="text-indigo-400"] {
+  color: #4338ca !important;
 }
 
 /* Light-mode alert & status banners */
@@ -521,6 +631,11 @@ html.theme-light .erp-theme-scope [class*="bg-cyan-950"] {
 html.theme-light .erp-theme-scope [class*="bg-emerald-950"] {
   background-color: #ecfdf5 !important;
   border-color: #a7f3d0 !important;
+}
+html.theme-light .erp-theme-scope [class*="bg-violet-950"],
+html.theme-light .erp-theme-scope [class*="bg-indigo-950"] {
+  background-color: #f5f3ff !important;
+  border-color: #ddd6fe !important;
 }
 
 /* Recharts light mode readability */
@@ -549,9 +664,9 @@ html.theme-light .erp-theme-scope textarea {
 /* Table headers inside DataTable */
 html.theme-light .erp-theme-scope thead th {
   background-color: #f1f5f9 !important;
-  color: #475569 !important;
+  color: #334155 !important;
 }
 html.theme-light .erp-theme-scope tbody tr:hover {
-  background-color: #f8fafc !important;
+  background-color: #f1f5f9 !important;
 }
 

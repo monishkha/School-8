@@ -12,6 +12,8 @@ import {
   CalendarDays,
   ChartNoAxesCombined,
   CheckCheck,
+  ChevronDown,
+  ChevronRight,
   Clock,
   ClipboardList,
   Download,
@@ -20,6 +22,7 @@ import {
   Home,
   IndianRupee,
   KeyRound,
+  Layers,
   LockKeyhole,
   LogOut,
   Menu,
@@ -76,6 +79,7 @@ import {
   FilterSelect,
   formatMoney,
   GlassCard,
+  IndianDateInput,
   Modal,
   NotificationDropdown,
   SearchInput,
@@ -83,8 +87,8 @@ import {
   SkeletonLoader,
   StatusBadge,
   UserProfileMenu,
-  WorkspaceTabs,
 } from '../components/UiPrimitives';
+import { formatDateIN } from '../lib/dateFormat';
 import { usePlatformTheme } from '../lib/useTheme';
 import { AttendanceView } from './school-admin/AttendanceView';
 import { AttendanceCalendarPage } from './school-admin/AttendanceCalendarPage';
@@ -93,6 +97,8 @@ import { MonthlyAttendanceSummaryPage } from './school-admin/MonthlyAttendanceSu
 import { MonthlyAttendanceDetailPage } from './school-admin/MonthlyAttendanceDetailPage';
 import { isAttendanceMetaRecord } from '../lib/attendanceEngine';
 import { AcademicsView, AdmissionsView, StudentsView } from './school-admin/AcademicsViews';
+import { StudentPromotionPage } from './school-admin/StudentPromotionPage';
+import { TransferCertificatePage } from './school-admin/TransferCertificatePage';
 import { LeaveHrView, StaffView } from './school-admin/StaffHrViews';
 import {
   ExpensesFundsView,
@@ -140,17 +146,22 @@ const STAFF_NAV_HUBS: StaffNavHubDef[] = [
   },
   { id: 'comms_hub', label: 'Calendar & Alerts', group: 'MY SPACE', icon: Bell, targetIds: ['notifications', 'calendar'] },
 
-  { id: 'students_hub', label: 'Students & Admissions', group: 'WORK DESK', icon: Users, targetIds: ['students_desk', 'admissions_desk'] },
+  { id: 'students_hub', label: 'Students & Admissions', group: 'WORK DESK', icon: Users, targetIds: ['students_desk', 'admissions_desk', 'student_promotion', 'transfer_certificate'] },
   {
-    id: 'attendance_hub',
-    label: 'Classes & Attendance',
+    id: 'student_attendance_hub',
+    label: 'Classes & Student Attendance',
     group: 'WORK DESK',
     icon: GraduationCap,
+    targetIds: ['my_class', 'timetable'],
+  },
+  {
+    id: 'attendance_hub',
+    label: 'Employee Attendance',
+    group: 'WORK DESK',
+    icon: UserCheck,
     targetIds: [
-      'my_class',
-      'timetable',
-      'attendance_calendar',
       'employee_attendance',
+      'attendance_calendar',
       'monthly_attendance_summary',
       'monthly_attendance_detail',
     ],
@@ -251,6 +262,7 @@ function StaffPortalInner({
     isAnyModuleEnabled,
     isSubcollectionEnabled,
     hasAccess,
+    actorPermissions,
     refreshEntitlements,
   } = useSchoolModules();
 
@@ -310,7 +322,7 @@ function StaffPortalInner({
       (hasAccess('hr', 'view') ||
         hasAccess('hr', 'create') ||
         hasAccess('hr', 'edit') ||
-        session.permissions.includes('hr.mark') ||
+        actorPermissions.includes('hr.mark') ||
         hasAccess('leave_hr', 'approve'))) ||
     (canAttendance && hasAccess('attendance', 'edit') && session.roleKey !== 'teacher');
 
@@ -340,14 +352,30 @@ function StaffPortalInner({
         icon: Users,
         visible: !isHrRole && canStudents && (!isOpsSpecialized || hasAccess('students', 'create')),
       },
+      {
+        id: 'student_promotion',
+        label: 'Student Promotion',
+        tabLabel: 'Student Promotion',
+        group: 'WORK DESK' as const,
+        icon: Layers,
+        visible: !isHrRole && canStudents && hasAccess('students', 'edit') && (!isOpsSpecialized || hasAccess('students', 'create')),
+      },
+      {
+        id: 'transfer_certificate',
+        label: 'Transfer Certificates (TC)',
+        tabLabel: 'Transfer Certificates',
+        group: 'WORK DESK' as const,
+        icon: FileText,
+        visible: !isHrRole && canStudents && (!isOpsSpecialized || hasAccess('students', 'create')),
+      },
       { id: 'admissions_desk', label: 'Admissions', tabLabel: 'Admissions', group: 'WORK DESK' as const, icon: UserPlus, visible: !isHrRole && canAdmissions },
       {
         id: 'my_class',
-        label: session.roleKey === 'teacher' ? 'Class Student Attendance' : 'Student Attendance (Monitor)',
-        tabLabel: 'Daily Register',
+        label: session.roleKey === 'teacher' ? 'Class Student Attendance' : 'Student Attendance',
+        tabLabel: 'Student Attendance',
         group: 'WORK DESK' as const,
         icon: UserCheck,
-        visible: !isHrRole && canAttendance && session.roleKey === 'teacher',
+        visible: !isHrRole && canAttendance,
       },
       { id: 'timetable', label: 'Classes & Timetable', tabLabel: 'Classes & Timetable', group: 'WORK DESK' as const, icon: GraduationCap, visible: !isHrRole && canAcademics },
 
@@ -410,6 +438,14 @@ function StaffPortalInner({
   const [myAttendanceView, setMyAttendanceView] = useState<'monthly' | 'list'>('monthly');
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [tcPreselectedStudent, setTcPreselectedStudent] = useState<SchoolEntityDoc<any> | null>(null);
+  const [collapsedHubs, setCollapsedHubs] = useState<Record<string, boolean>>({
+    profile_hub: true,
+    my_hr_hub: true,
+    comms_hub: true,
+    finance_hub: true,
+    campus_hub: true,
+  });
   const [globalQuery, setGlobalQuery] = useState('');
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const prefersReduced = useReducedMotion();
@@ -572,9 +608,12 @@ function StaffPortalInner({
       setPhoneEdit(me?.payload?.phone || '');
       const pid = me?.id || null;
 
-      // Compute teacher's assigned & substitute classes so student/attendance views stay strictly scoped
+      // Compute assigned & substitute classes strictly for teachers or roles with explicit class assignments
       let restrictedClassIds: string[] | undefined;
-      if (session.roleKey === 'teacher') {
+      const hasExplicitClassAssignment =
+        (Array.isArray(session.assignedClassIds) && session.assignedClassIds.length > 0) ||
+        (Array.isArray(me?.payload?.assignedClassIds) && me.payload.assignedClassIds.length > 0);
+      if (session.roleKey === 'teacher' || hasExplicitClassAssignment) {
         const todayIso = new Date().toISOString().slice(0, 10);
         const classSet = new Set<string>([
           ...(session.assignedClassIds || []),
@@ -996,79 +1035,180 @@ function StaffPortalInner({
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
+  const staffHubTones: Record<string, { light: string; dark: string; iconLight: string; iconDark: string }> = {
+    'MY SPACE': {
+      light: 'bg-sky-50/85 border-sky-200/90',
+      dark: 'bg-[#091b3e]/80 border-[#1e437c]',
+      iconLight: 'text-sky-600',
+      iconDark: 'text-sky-300',
+    },
+    'WORK DESK': {
+      light: 'bg-emerald-50/75 border-emerald-200/90',
+      dark: 'bg-[#081f38]/80 border-[#184f60]',
+      iconLight: 'text-emerald-600',
+      iconDark: 'text-emerald-300',
+    },
+  };
+
   const sidebarContent = (collapsed = false) => (
     <div className="flex flex-col h-full">
-      <div className={`px-3.5 py-4 border-b border-[#1c3869] flex items-center ${collapsed ? 'justify-center flex-col gap-2' : 'justify-between gap-2'}`}>
+      <div className={`px-3.5 py-4 border-b ${theme === 'light' ? 'border-slate-200' : 'border-[#1c3869]'} flex items-center ${collapsed ? 'justify-center flex-col gap-2' : 'justify-between gap-2'}`}>
         <div className={`flex items-center gap-2.5 min-w-0 ${collapsed ? 'justify-center' : ''}`}>
           <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-cyan-400 to-indigo-600 flex items-center justify-center shadow-[0_0_18px_rgba(34,211,238,0.4)] shrink-0">
             <UserCheck className="w-5 h-5 text-white" />
           </div>
           {!collapsed && (
             <div className="min-w-0">
-              <p className="text-xs font-extrabold text-white truncate">{session.name}</p>
-              <p className="text-[10px] text-cyan-300 font-semibold truncate">{session.roleName} · {session.schoolName}</p>
+              <p className={`text-xs font-extrabold truncate ${theme === 'light' ? 'text-slate-900' : 'text-white'}`}>
+                {session.name}
+              </p>
+              <p className={`text-[10px] font-semibold truncate ${theme === 'light' ? 'text-sky-700' : 'text-cyan-300'}`}>
+                {session.roleName} · {session.schoolName}
+              </p>
             </div>
           )}
         </div>
         <button
           type="button"
           onClick={() => setSidebarCollapsed((c) => !c)}
-          className="hidden lg:flex p-1.5 rounded-lg border border-[#244880] bg-[#0a1a3d] text-slate-300 hover:text-cyan-300 hover:border-cyan-400/50 transition"
+          className={`hidden lg:flex p-1.5 rounded-lg border transition ${
+            theme === 'light'
+              ? 'border-slate-300 bg-slate-100 text-slate-700 hover:text-sky-700 hover:border-sky-400'
+              : 'border-[#244880] bg-[#0a1a3d] text-slate-300 hover:text-cyan-300 hover:border-cyan-400/50'
+          }`}
           title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
           aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
         >
           {collapsed ? <PanelLeftOpen className="w-4 h-4" /> : <PanelLeftClose className="w-4 h-4" />}
         </button>
-        <button type="button" onClick={() => setDrawerOpen(false)} className="lg:hidden p-1.5 text-slate-300" aria-label="Close drawer">
+        <button
+          type="button"
+          onClick={() => setDrawerOpen(false)}
+          className={`lg:hidden p-1.5 ${theme === 'light' ? 'text-slate-600' : 'text-slate-300'}`}
+          aria-label="Close drawer"
+        >
           <X className="w-5 h-5" />
         </button>
       </div>
 
-      <nav className="flex-1 overflow-y-auto px-2.5 py-3 space-y-4">
+      <nav className="flex-1 overflow-y-auto px-2.5 py-3 space-y-3">
         {groups.map((grp, gIdx) => {
           const hubs = visibleHubs.filter((h) => h.group === grp);
           if (!hubs.length) return null;
+          const toneCfg = staffHubTones[grp] || staffHubTones['MY SPACE'];
           return (
-            <div key={grp} className={`space-y-1 ${gIdx > 0 ? 'pt-2 border-t border-[#173059]/80' : ''}`}>
+            <div key={grp} className={`space-y-2 ${gIdx > 0 ? 'pt-2 border-t border-[#173059]/60' : ''}`}>
               {!collapsed && (
-                <p className="px-2.5 text-[10px] font-bold uppercase tracking-[0.14em] text-slate-400">{grp}</p>
+                <p className={`px-2 text-[10px] font-bold uppercase tracking-[0.14em] ${theme === 'light' ? 'text-slate-500' : 'text-slate-400'}`}>
+                  {grp}
+                </p>
               )}
               {hubs.map((hub) => {
                 const Icon = hub.icon;
-                const active = currentHub?.id === hub.id;
+                const hubActive = currentHub?.id === hub.id;
                 const showUnreadBadge = hub.targets.some((t) => t.id === 'notifications') && unreadCount > 0;
-                return (
-                  <button
-                    key={hub.id}
-                    type="button"
-                    title={collapsed ? hub.label : undefined}
-                    onClick={() => {
-                      if (currentHub?.id !== hub.id) {
-                        setActiveTab(hub.targets[0].id);
-                      }
-                      setDrawerOpen(false);
-                    }}
-                    className={`relative w-full flex items-center ${collapsed ? 'justify-center px-2' : 'justify-between px-3'} py-2.5 rounded-xl text-xs font-semibold transition-colors text-left min-h-[40px] ${
-                      active ? 'text-white' : 'text-slate-300 hover:text-white hover:bg-[#102652]/80'
-                    }`}
-                  >
-                    {active && (
-                      <motion.span
-                        layoutId={collapsed ? undefined : 'staffNavActive'}
-                        transition={{ type: 'spring', stiffness: 380, damping: 32 }}
-                        className="absolute inset-0 rounded-xl bg-gradient-to-r from-[#0ea5e9] via-[#3b82f6] to-[#7c3aed] shadow-[0_6px_22px_rgba(59,130,246,0.45)]"
-                      />
-                    )}
-                    <span className="relative z-10 flex items-center gap-2.5 truncate">
-                      <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-white' : 'text-cyan-400/80'}`} />
-                      {!collapsed && <span className="truncate">{hub.label}</span>}
-                    </span>
-                    {!collapsed && showUnreadBadge && (
-                      <span className="relative z-10 px-1.5 py-0.5 rounded-full text-[10px] bg-rose-500 text-white font-bold">
-                        {unreadCount}
+
+                if (collapsed || hub.targets.length === 1) {
+                  const target = hub.targets[0];
+                  const isSingleActive = collapsed ? hubActive : activeTab === target.id;
+                  return (
+                    <button
+                      key={hub.id}
+                      type="button"
+                      title={collapsed ? hub.label : undefined}
+                      onClick={() => {
+                        setActiveTab(target.id);
+                        setDrawerOpen(false);
+                      }}
+                      className={`w-full flex items-center ${collapsed ? 'justify-center px-2' : 'justify-between px-3'} py-2.5 rounded-xl text-xs font-semibold transition text-left min-h-[40px] cursor-pointer ${
+                        isSingleActive
+                          ? 'bg-gradient-to-r from-[#0ea5e9] via-[#2563eb] to-[#4f46e5] text-white shadow-[0_6px_18px_rgba(37,99,235,0.3)]'
+                          : theme === 'light'
+                            ? 'bg-white border border-slate-200 text-slate-800 hover:bg-sky-50'
+                            : 'bg-[#091838]/80 border border-[#1f3e73] text-slate-200 hover:bg-[#102652]'
+                      }`}
+                    >
+                      <span className="flex items-center gap-2.5 truncate">
+                        <Icon className={`w-4 h-4 shrink-0 ${isSingleActive ? 'text-white' : theme === 'light' ? toneCfg.iconLight : toneCfg.iconDark}`} />
+                        {!collapsed && <span className="truncate">{hub.label}</span>}
                       </span>
+                      {!collapsed && showUnreadBadge && (
+                        <span className="px-1.5 py-0.5 rounded-full text-[10px] bg-rose-500 text-white font-bold">
+                          {unreadCount}
+                        </span>
+                      )}
+                    </button>
+                  );
+                }
+
+                const isOpen = !collapsedHubs[hub.id];
+                return (
+                  <div
+                    key={hub.id}
+                    className={`rounded-2xl border transition-colors ${theme === 'light' ? toneCfg.light : toneCfg.dark}`}
+                  >
+                    <button
+                      type="button"
+                      aria-expanded={isOpen}
+                      onClick={() => setCollapsedHubs((prev) => ({ ...prev, [hub.id]: !prev[hub.id] }))}
+                      className="w-full px-3 py-2.5 flex items-center justify-between gap-2 text-left cursor-pointer"
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <Icon className={`w-4 h-4 shrink-0 ${theme === 'light' ? toneCfg.iconLight : toneCfg.iconDark}`} />
+                        <span className={`text-xs font-bold truncate ${theme === 'light' ? 'text-slate-900' : 'text-white'}`}>
+                          {hub.label}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {showUnreadBadge && (
+                          <span className="px-1.5 py-0.5 rounded-full text-[10px] bg-rose-500 text-white font-bold">
+                            {unreadCount}
+                          </span>
+                        )}
+                        {isOpen ? (
+                          <ChevronDown className={`w-4 h-4 ${theme === 'light' ? 'text-slate-500' : 'text-slate-400'}`} />
+                        ) : (
+                          <ChevronRight className={`w-4 h-4 ${theme === 'light' ? 'text-slate-500' : 'text-slate-400'}`} />
+                        )}
+                      </div>
+                    </button>
+
+                    {isOpen && (
+                      <div className="px-2 pb-2.5 pt-0.5 space-y-0.5">
+                        {hub.targets.map((target) => {
+                          const TIcon = target.icon;
+                          const isItemActive = activeTab === target.id;
+                          return (
+                            <button
+                              key={target.id}
+                              type="button"
+                              onClick={() => {
+                                setActiveTab(target.id);
+                                setDrawerOpen(false);
+                              }}
+                              className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-xs font-medium transition text-left min-h-[36px] cursor-pointer ${
+                                isItemActive
+                                  ? 'bg-gradient-to-r from-[#0ea5e9] via-[#2563eb] to-[#4f46e5] text-white font-semibold shadow-[0_4px_14px_rgba(37,99,235,0.28)]'
+                                  : theme === 'light'
+                                    ? 'text-slate-700 hover:bg-white/90 hover:text-slate-950'
+                                    : 'text-slate-300 hover:bg-[#102652]/85 hover:text-white'
+                              }`}
+                            >
+                              <span className="flex items-center gap-2.5 min-w-0">
+                                <TIcon className={`w-3.5 h-3.5 shrink-0 ${isItemActive ? 'text-white' : theme === 'light' ? 'text-slate-500' : 'text-slate-400'}`} />
+                                <span className="truncate">{target.label}</span>
+                              </span>
+                              {target.id === 'notifications' && unreadCount > 0 && (
+                                <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold ${isItemActive ? 'bg-white/25 text-white' : 'bg-rose-500 text-white'}`}>
+                                  {unreadCount}
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
                     )}
-                  </button>
+                  </div>
                 );
               })}
             </div>
@@ -1076,7 +1216,7 @@ function StaffPortalInner({
         })}
       </nav>
 
-      <div className={`p-2.5 border-t border-[#1c3869] flex items-center gap-2 ${collapsed ? 'flex-col' : ''}`}>
+      <div className={`p-2.5 border-t ${theme === 'light' ? 'border-slate-200' : 'border-[#1c3869]'} flex items-center gap-2 ${collapsed ? 'flex-col' : ''}`}>
         {!collapsed && onSwitchPortal && (
           <button type="button" onClick={onSwitchPortal} className="flex-1 erp-btn-secondary !py-2 text-xs">
             <ArrowLeftRight className="w-3.5 h-3.5" /> Super Admin
@@ -1102,13 +1242,13 @@ function StaffPortalInner({
     <div className={`min-h-screen flex bg-[radial-gradient(ellipse_at_top,#102a63_0%,#061029_45%,#040917_90%)] text-slate-100 ${theme === 'light' ? 'erp-theme-scope' : ''}`}>
       <aside
         className={`hidden lg:flex shrink-0 flex-col border-r border-[#1a3464] bg-[#06112b]/90 backdrop-blur-xl sticky top-0 h-screen transition-[width] duration-200 ${
-          sidebarCollapsed ? 'w-[74px]' : 'w-64'
+          sidebarCollapsed ? 'w-[74px]' : 'w-72'
         }`}
       >
         {sidebarContent(sidebarCollapsed)}
       </aside>
 
-      <SideDrawer open={drawerOpen} onClose={() => setDrawerOpen(false)} title="Staff Navigation">
+      <SideDrawer open={drawerOpen} onClose={() => setDrawerOpen(false)} title="Staff Navigation" widthClass="w-80 max-w-[88vw]">
         {sidebarContent(false)}
       </SideDrawer>
 
@@ -1292,18 +1432,6 @@ function StaffPortalInner({
             </GlassCard>
           ) : (
           <>
-          {currentHub && currentHub.targets.length > 1 && (
-            <WorkspaceTabs
-              activeTab={activeTab}
-              onChange={(id) => setActiveTab(id)}
-              tabs={currentHub.targets.map((t) => ({
-                id: t.id,
-                label: t.tabLabel || t.label,
-                icon: t.icon,
-                badge: t.id === 'notifications' && unreadCount > 0 ? unreadCount : undefined,
-              }))}
-            />
-          )}
           <AnimatePresence mode="wait">
             <motion.div
               key={`${session.schoolId}:${session.memberId}:${activeTab}`}
@@ -1443,7 +1571,10 @@ function StaffPortalInner({
                     <p className="text-xs text-slate-400">Your sidebar, dashboard, and module actions automatically mirror the permissions granted by your School Admin.</p>
                     <div className="flex flex-wrap gap-1.5 pt-1">
                       {(() => {
-                        const visiblePerms = filterPermissionsByEnabledModules(session.permissions || [], enabledModules);
+                        const visiblePerms = filterPermissionsByEnabledModules(
+                          actorPermissions.length ? actorPermissions : session.permissions || [],
+                          enabledModules,
+                        );
                         if (visiblePerms.length === 0) {
                           return <span className="text-xs text-slate-400">Personal Staff Workspace access only.</span>;
                         }
@@ -1666,7 +1797,7 @@ function StaffPortalInner({
                           </>
                         }
                         columns={[
-                          { key: 'date', header: 'Date', sortValue: (r) => r.payload?.date || '', render: (r) => <b>{r.payload?.date}</b> },
+                          { key: 'date', header: 'Date', sortValue: (r) => r.payload?.date || '', render: (r) => <b>{formatDateIN(r.payload?.date)}</b> },
                           { key: 'dept', header: 'Department', render: (r) => r.payload?.departmentName || 'General' },
                           { key: 'status', header: 'Status', render: (r) => <StatusBadge status={r.payload?.status || r.status || 'PRESENT'} /> },
                           { key: 'remarks', header: 'Remarks', render: (r) => r.payload?.remarks || '—' },
@@ -1697,11 +1828,11 @@ function StaffPortalInner({
                     <div className="grid grid-cols-2 gap-2">
                       <label className="text-xs text-slate-300 space-y-1">
                         <span>From Date *</span>
-                        <input type="date" required className="erp-input" value={leaveForm.fromDate} onChange={(e) => setLeaveForm({ ...leaveForm, fromDate: e.target.value })} />
+                        <IndianDateInput required value={leaveForm.fromDate} onChange={(val) => setLeaveForm({ ...leaveForm, fromDate: val })} ariaLabel="Leave from date" />
                       </label>
                       <label className="text-xs text-slate-300 space-y-1">
                         <span>To Date *</span>
-                        <input type="date" required className="erp-input" value={leaveForm.toDate} onChange={(e) => setLeaveForm({ ...leaveForm, toDate: e.target.value })} />
+                        <IndianDateInput required value={leaveForm.toDate} onChange={(val) => setLeaveForm({ ...leaveForm, toDate: val })} ariaLabel="Leave to date" />
                       </label>
                     </div>
                     <label className="block text-xs text-slate-300 space-y-1">
@@ -1746,7 +1877,7 @@ function StaffPortalInner({
                       }
                       columns={[
                         { key: 'type', header: 'Type', render: (r) => <b>{r.payload?.leaveType}</b> },
-                        { key: 'dates', header: 'Dates', render: (r) => `${r.payload?.fromDate} → ${r.payload?.toDate}` },
+                        { key: 'dates', header: 'Dates', render: (r) => `${formatDateIN(r.payload?.fromDate)} → ${formatDateIN(r.payload?.toDate)}` },
                         { key: 'reason', header: 'Reason', render: (r) => r.payload?.reason || '—' },
                         { key: 'status', header: 'Status', render: (r) => <StatusBadge status={r.status || 'PENDING'} /> },
                         {
@@ -1774,7 +1905,7 @@ function StaffPortalInner({
                     <p className="text-xs text-slate-400">Approved overtime automatically adds into your monthly Payroll run.</p>
                     <label className="block text-xs text-slate-300 space-y-1">
                       <span>Overtime Date *</span>
-                      <input type="date" required className="erp-input" value={otForm.date} onChange={(e) => setOtForm({ ...otForm, date: e.target.value })} />
+                      <IndianDateInput required value={otForm.date} onChange={(val) => setOtForm({ ...otForm, date: val })} ariaLabel="Overtime date" />
                     </label>
                     <div className="grid grid-cols-2 gap-2">
                       <label className="text-xs text-slate-300 space-y-1">
@@ -1830,7 +1961,7 @@ function StaffPortalInner({
                         </>
                       }
                       columns={[
-                        { key: 'date', header: 'Date', render: (r) => <b>{r.payload?.date}</b> },
+                        { key: 'date', header: 'Date', render: (r) => <b>{formatDateIN(r.payload?.date)}</b> },
                         { key: 'hrs', header: 'Hours', render: (r) => `${r.payload?.hours} hrs` },
                         { key: 'amt', header: 'Claimed Pay', render: (r) => <span className="tabular-nums text-emerald-300">{formatMoney(r.payload?.amount)}</span> },
                         { key: 'reason', header: 'Work Details', render: (r) => r.payload?.reason || '—' },
@@ -2009,6 +2140,32 @@ function StaffPortalInner({
                   authUser={authUser}
                   notify={notify}
                   restrictedClassIds={dashData.restrictedClassIds}
+                  onOpenPromotion={hasAccess('students', 'edit') ? () => setActiveTab('student_promotion') : undefined}
+                  onOpenTcPage={(st) => {
+                    setTcPreselectedStudent(st || null);
+                    setActiveTab('transfer_certificate');
+                  }}
+                />
+              )}
+              {activeTab === 'student_promotion' && canStudents && hasAccess('students', 'edit') && (
+                <StudentPromotionPage
+                  session={session}
+                  authUser={authUser}
+                  notify={notify}
+                  restrictedClassIds={dashData.restrictedClassIds}
+                  onBackToStudents={() => setActiveTab('students_desk')}
+                />
+              )}
+              {activeTab === 'transfer_certificate' && canStudents && (
+                <TransferCertificatePage
+                  session={session}
+                  authUser={authUser}
+                  school={school}
+                  notify={notify}
+                  restrictedClassIds={dashData.restrictedClassIds}
+                  preselectedStudent={tcPreselectedStudent}
+                  onClearPreselectedStudent={() => setTcPreselectedStudent(null)}
+                  onBackToStudents={() => setActiveTab('students_desk')}
                 />
               )}
               {activeTab === 'admissions_desk' && canAdmissions && <AdmissionsView session={session} authUser={authUser} notify={notify} />}
@@ -2018,6 +2175,7 @@ function StaffPortalInner({
                   authUser={authUser}
                   notify={notify}
                   restrictedClassIds={dashData.restrictedClassIds}
+                  studentAttendanceOnly={!isHrRole}
                   staffAttendanceOnly={isHrRole}
                 />
               )}

@@ -106,19 +106,30 @@ export function generateFeeReceiptPdf(params: {
   paymentMode: string;
   utrOrRef?: string;
   totalAmount: number;
+  paidBefore?: number;
   paidNow: number;
+  cumulativePaid?: number;
   balanceRemaining: number;
   collectedBy?: string;
 }) {
   const doc = new jsPDF();
   drawPdfHeader(doc, params.schoolName, 'OFFICIAL FEE PAYMENT RECEIPT', `Receipt: ${params.receiptNumber}`);
-  let y = 46;
+  let y = 44;
   if (params.schoolAddress) {
     doc.setFontSize(9);
     doc.setTextColor(100, 116, 139);
     doc.text(safeAscii(params.schoolAddress), 14, y);
-    y += 8;
+    y += 7;
   }
+
+  const totalAmt = Math.max(0, Number(params.totalAmount || 0));
+  const paidNow = Math.max(0, Number(params.paidNow || 0));
+  const remaining = Math.max(0, Number(params.balanceRemaining ?? Math.max(0, totalAmt - paidNow)));
+  const cumulativePaid =
+    params.cumulativePaid !== undefined ? Math.max(0, Number(params.cumulativePaid)) : Math.max(paidNow, totalAmt - remaining);
+  const paidBefore =
+    params.paidBefore !== undefined ? Math.max(0, Number(params.paidBefore)) : Math.max(0, cumulativePaid - paidNow);
+  const isPaidFull = remaining <= 0;
 
   doc.setDrawColor(203, 213, 225);
   doc.setFillColor(248, 250, 252);
@@ -126,7 +137,7 @@ export function generateFeeReceiptPdf(params: {
   doc.setTextColor(15, 23, 42);
   doc.setFontSize(10);
   doc.setFont('helvetica', 'bold');
-  doc.text('Student Details', 20, y + 9);
+  doc.text('Student & Payment Details', 20, y + 9);
   doc.setFont('helvetica', 'normal');
   doc.text(`Student Name: ${safeAscii(params.studentName)}`, 20, y + 18);
   doc.text(`Admission / Roll: ${safeAscii(params.admissionNo || '—')}`, 20, y + 26);
@@ -135,37 +146,233 @@ export function generateFeeReceiptPdf(params: {
   doc.text(`Payment Mode: ${safeAscii(params.paymentMode)}`, 120, y + 26);
   doc.text(`Reference / UTR: ${safeAscii(params.utrOrRef || 'Cash/Office')}`, 120, y + 34);
 
-  y += 52;
+  y += 50;
+  doc.setFillColor(isPaidFull ? 220 : 254, isPaidFull ? 252 : 243, isPaidFull ? 231 : 199);
+  doc.setDrawColor(isPaidFull ? 34 : 217, isPaidFull ? 197 : 119, isPaidFull ? 94 : 6);
+  doc.roundedRect(14, y, 182, 11, 2, 2, 'FD');
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(9.5);
+  doc.setTextColor(isPaidFull ? 21 : 146, isPaidFull ? 128 : 64, isPaidFull ? 61 : 14);
+  doc.text(
+    isPaidFull
+      ? 'FEE STATUS: PAID IN FULL (NO REMAINING DUES ON THIS DEMAND)'
+      : `FEE STATUS: PARTIAL PAYMENT RECEIVED — REMAINING DUE: INR ${remaining.toLocaleString('en-IN')}`,
+    20,
+    y + 7.2,
+  );
+
+  y += 17;
   doc.setFillColor(241, 245, 249);
   doc.rect(14, y, 182, 10, 'F');
+  doc.setTextColor(15, 23, 42);
   doc.setFont('helvetica', 'bold');
+  doc.setFontSize(10);
   doc.text('Particulars', 20, y + 7);
   doc.text('Amount (INR)', 190, y + 7, { align: 'right' });
 
   y += 18;
   doc.setFont('helvetica', 'normal');
-  doc.text(safeAscii(params.feeTitle), 20, y);
-  doc.text(`INR ${Number(params.totalAmount || 0).toLocaleString('en-IN')}`, 190, y, { align: 'right' });
+  doc.text(`Total Demand: ${safeAscii(params.feeTitle)}`, 20, y);
+  doc.text(`INR ${totalAmt.toLocaleString('en-IN')}`, 190, y, { align: 'right' });
 
-  y += 10;
-  doc.line(14, y, 196, y);
-  y += 9;
+  if (paidBefore > 0) {
+    y += 8;
+    doc.setTextColor(71, 85, 105);
+    doc.text('Previously Paid', 20, y);
+    doc.text(`INR ${paidBefore.toLocaleString('en-IN')}`, 190, y, { align: 'right' });
+  }
+
+  y += 8;
+  doc.setTextColor(15, 23, 42);
   doc.setFont('helvetica', 'bold');
-  doc.text('Amount Paid Now', 20, y);
-  doc.text(`INR ${Number(params.paidNow || 0).toLocaleString('en-IN')}`, 190, y, { align: 'right' });
+  doc.text('Amount Paid Now (This Receipt)', 20, y);
+  doc.text(`INR ${paidNow.toLocaleString('en-IN')}`, 190, y, { align: 'right' });
 
   y += 8;
   doc.setFont('helvetica', 'normal');
-  doc.text('Remaining Balance', 20, y);
-  doc.text(`INR ${Math.max(0, Number(params.balanceRemaining || 0)).toLocaleString('en-IN')}`, 190, y, { align: 'right' });
+  doc.text('Total Cumulative Paid To Date', 20, y);
+  doc.text(`INR ${cumulativePaid.toLocaleString('en-IN')}`, 190, y, { align: 'right' });
 
-  y += 22;
+  y += 6;
+  doc.setDrawColor(203, 213, 225);
+  doc.line(14, y, 196, y);
+  y += 9;
+  doc.setFont('helvetica', 'bold');
+  doc.setTextColor(isPaidFull ? 21 : 185, isPaidFull ? 128 : 28, isPaidFull ? 61 : 28);
+  doc.text('Remaining Balance Due', 20, y);
+  doc.text(`INR ${remaining.toLocaleString('en-IN')}`, 190, y, { align: 'right' });
+
+  y += 24;
+  doc.setDrawColor(148, 163, 184);
+  doc.roundedRect(14, y - 4, 44, 18, 2, 2);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(7.5);
+  doc.setTextColor(100, 116, 139);
+  doc.text('SCHOOL SEAL / STAMP', 36, y + 6, { align: 'center' });
+
+  doc.setFont('helvetica', 'normal');
   doc.setFontSize(9);
   doc.setTextColor(71, 85, 105);
-  doc.text(`Collected By: ${safeAscii(params.collectedBy || 'Accounts Office')}`, 14, y);
-  doc.text('Authorized Signature', 196, y, { align: 'right' });
+  doc.text(`Collected By: ${safeAscii(params.collectedBy || 'Accounts Office')}`, 68, y + 4);
+  doc.text('Accounts Officer / Principal Sign', 196, y + 4, { align: 'right' });
 
   doc.save(`${params.receiptNumber || 'fee-receipt'}.pdf`);
+}
+
+export function generateTransferCertificatePdf(params: {
+  schoolName: string;
+  schoolCode?: string;
+  schoolAddress?: string;
+  principalName?: string;
+  tcNumber: string;
+  issueDate: string;
+  dateOfLeaving?: string;
+  studentName: string;
+  admissionNo?: string;
+  guardianName?: string;
+  motherName?: string;
+  dob?: string;
+  lastClassName?: string;
+  academicSession?: string;
+  reason: string;
+  conduct?: string;
+  pendingDues?: number;
+  remarks?: string;
+  issuedBy?: string;
+}) {
+  const doc = new jsPDF();
+
+  // Outer official certificate border
+  doc.setDrawColor(30, 64, 175);
+  doc.setLineWidth(0.9);
+  doc.rect(7, 7, 196, 283);
+  doc.setDrawColor(148, 163, 184);
+  doc.setLineWidth(0.3);
+  doc.rect(10, 10, 190, 277);
+
+  // Header band
+  doc.setFillColor(12, 29, 66);
+  doc.rect(10, 10, 190, 34, 'F');
+  doc.setTextColor(255, 255, 255);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(16);
+  doc.text(safeAscii(params.schoolName).toUpperCase(), 105, 22, { align: 'center' });
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(9);
+  doc.setTextColor(186, 230, 253);
+  const subAddress = [params.schoolAddress, params.schoolCode ? `School Code: ${params.schoolCode}` : '']
+    .filter(Boolean)
+    .join('  |  ');
+  if (subAddress) {
+    doc.text(safeAscii(subAddress), 105, 29, { align: 'center' });
+  }
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(11);
+  doc.setTextColor(253, 224, 71);
+  doc.text('TRANSFER CERTIFICATE (SCHOOL LEAVING CERTIFICATE)', 105, 38, { align: 'center' });
+
+  // TC meta strip
+  let y = 52;
+  doc.setFillColor(241, 245, 249);
+  doc.setDrawColor(203, 213, 225);
+  doc.roundedRect(16, y, 178, 12, 2, 2, 'FD');
+  doc.setTextColor(15, 23, 42);
+  doc.setFontSize(9.5);
+  doc.setFont('helvetica', 'bold');
+  doc.text(`TC No.: ${safeAscii(params.tcNumber)}`, 21, y + 7.8);
+  doc.text(`Admission No.: ${safeAscii(params.admissionNo || '—')}`, 84, y + 7.8);
+  doc.text(`Issue Date: ${safeAscii(params.issueDate)}`, 189, y + 7.8, { align: 'right' });
+
+  y += 20;
+  const rows: Array<[string, string]> = [
+    ['1. Name of Student', safeAscii(params.studentName)],
+    ['2. Father / Guardian Name', safeAscii(params.guardianName || '—')],
+    ['3. Mother Name', safeAscii(params.motherName || '—')],
+    ['4. Date of Birth', safeAscii(params.dob || '—')],
+    ['5. Class Last Studied', safeAscii(params.lastClassName || '—')],
+    ['6. Academic Session', safeAscii(params.academicSession || '—')],
+    ['7. Date of Leaving School', safeAscii(params.dateOfLeaving || params.issueDate)],
+    ['8. Reason for Leaving', safeAscii(params.reason)],
+    ['9. General Conduct & Character', safeAscii(params.conduct || 'Good')],
+    [
+      '10. Fee & Facility Dues Clearance',
+      Number(params.pendingDues || 0) > 0
+        ? `Pending Dues Recorded: INR ${Number(params.pendingDues).toLocaleString('en-IN')}`
+        : 'All Fees, Hostel & Transport Dues Cleared (No Dues)',
+    ],
+    ['11. Remarks (if any)', safeAscii(params.remarks || 'Promoted / Eligible for next academic institution')],
+  ];
+
+  doc.setFontSize(9.5);
+  for (let i = 0; i < rows.length; i++) {
+    const [label, val] = rows[i];
+    if (i % 2 === 0) {
+      doc.setFillColor(248, 250, 252);
+      doc.rect(16, y - 4.5, 178, 11.5, 'F');
+    }
+    doc.setDrawColor(226, 232, 240);
+    doc.line(16, y + 7, 194, y + 7);
+    doc.setFont('helvetica', 'bold');
+    doc.setTextColor(51, 65, 85);
+    doc.text(label, 20, y + 2);
+    doc.setFont('helvetica', 'normal');
+    doc.setTextColor(15, 23, 42);
+    const wrapped = doc.splitTextToSize(val, 96);
+    doc.text(wrapped[0] || '—', 92, y + 2);
+    y += 12.2;
+  }
+
+  y += 8;
+  doc.setFont('helvetica', 'italic');
+  doc.setFontSize(9);
+  doc.setTextColor(71, 85, 105);
+  doc.text(
+    'Certified that the above particulars are in accordance with the official School Admission & Withdrawal Register.',
+    16,
+    y,
+  );
+
+  // Official Seal / Stamp & Principal Signatory Footer
+  const sigY = 236;
+  // Circular + Box Official School Seal area
+  doc.setDrawColor(30, 64, 175);
+  doc.setLineWidth(0.5);
+  doc.circle(41, sigY + 14, 15, 'S');
+  doc.setLineWidth(0.25);
+  doc.circle(41, sigY + 14, 13, 'S');
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(6.8);
+  doc.setTextColor(30, 64, 175);
+  doc.text('OFFICIAL', 41, sigY + 12, { align: 'center' });
+  doc.text('SCHOOL SEAL', 41, sigY + 16, { align: 'center' });
+  doc.text('/ STAMP', 41, sigY + 20, { align: 'center' });
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.5);
+  doc.setTextColor(71, 85, 105);
+  doc.line(78, sigY + 22, 128, sigY + 22);
+  doc.text('Prepared / Verified By', 103, sigY + 27, { align: 'center' });
+  if (params.issuedBy) {
+    doc.setFontSize(7.5);
+    doc.text(safeAscii(params.issuedBy), 103, sigY + 32, { align: 'center' });
+  }
+
+  doc.setFontSize(8.5);
+  doc.line(140, sigY + 22, 192, sigY + 22);
+  doc.setFont('helvetica', 'bold');
+  doc.setTextColor(15, 23, 42);
+  doc.text('Principal / Head of School', 166, sigY + 27, { align: 'center' });
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(7.5);
+  doc.setTextColor(71, 85, 105);
+  doc.text(
+    params.principalName ? `${safeAscii(params.principalName)} (Signature & Stamp)` : '(Signature with School Stamp)',
+    166,
+    sigY + 32,
+    { align: 'center' },
+  );
+
+  doc.save(`TC-${safeAscii(params.tcNumber).replace(/\s+/g, '_')}.pdf`);
 }
 
 export function generatePayslipPdf(params: {

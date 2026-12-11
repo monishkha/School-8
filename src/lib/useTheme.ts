@@ -7,9 +7,9 @@ const THEME_EVENT = 'school-office-theme-change';
 
 function readStoredTheme(): PlatformTheme {
   try {
-    return window.localStorage.getItem(STORAGE_KEY) === 'light' ? 'light' : 'dark';
+    return window.localStorage.getItem(STORAGE_KEY) === 'dark' ? 'dark' : 'light';
   } catch {
-    return 'dark';
+    return 'light';
   }
 }
 
@@ -17,6 +17,7 @@ export function applyDocumentTheme(theme: PlatformTheme) {
   if (typeof document === 'undefined') return;
   const root = document.documentElement;
   root.classList.toggle('theme-light', theme === 'light');
+  root.classList.toggle('dark', theme === 'dark');
   root.dataset.theme = theme;
   root.style.colorScheme = theme;
 }
@@ -47,7 +48,7 @@ export function usePlatformTheme(): {
     };
     const onStorage = (evt: StorageEvent) => {
       if (evt.key === STORAGE_KEY) {
-        setThemeState(evt.newValue === 'light' ? 'light' : 'dark');
+        setThemeState(evt.newValue === 'dark' ? 'dark' : 'light');
       }
     };
     window.addEventListener(THEME_EVENT, onThemeSync);
